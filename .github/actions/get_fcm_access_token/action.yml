@@ -22,6 +22,11 @@ runs:
       run: |
         set -euo pipefail
 
+        if [[ -z "${SERVICE_FIREBASE_CREDENTIALS}" ]]; then
+          echo "::error::service_credentials is empty (is the SERVICE_FIREBASE_CREDENTIALS secret set?)"
+          exit 1
+        fi
+
         pip install -q --break-system-packages pyjwt cryptography requests
 
         python3 << 'PYEOF'
@@ -35,10 +40,12 @@ runs:
 
         encoded_credentials = os.environ["SERVICE_FIREBASE_CREDENTIALS"]
 
-        decoded = base64.b64decode(encoded_credentials + "==")
-        service_account_json = decoded.decode("utf-8")
-
-        service_account = json.loads(service_account_json)
+        try:
+            decoded = base64.b64decode(encoded_credentials + "==")
+            service_account = json.loads(decoded.decode("utf-8"))
+        except ValueError:
+            print("::error::service_credentials is not valid base64-encoded JSON")
+            raise SystemExit(1)
 
         now = int(time.time())
 

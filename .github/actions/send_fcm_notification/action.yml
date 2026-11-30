@@ -24,6 +24,16 @@ runs:
       run: |
         set -euo pipefail
 
+        if [[ -z "${ACCESS_TOKEN}" ]]; then
+          echo "::error::access_token is empty (did get_fcm_access_token run and succeed?)"
+          exit 1
+        fi
+
+        if [[ -z "${FIREBASE_PROJECT_ID}" ]]; then
+          echo "::error::firebase_project_id is empty (is the Firebase project id secret/variable set?)"
+          exit 1
+        fi
+
         RESPONSE="$(curl --silent --show-error --write-out "\n%{http_code}" \
           --request POST \
           --header "Authorization: Bearer ${ACCESS_TOKEN}" \
