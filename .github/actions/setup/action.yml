@@ -37,9 +37,36 @@ inputs:
     required: false
     default: "on-failure"
 
+  free-disk-space:
+    description: 'Remove unused preinstalled toolchains (dotnet, ghc, CodeQL, boost...) before restoring caches, to free ~15-25 GB on the runner. The Android SDK is kept (true/false)'
+    required: false
+    default: "false"
+
 runs:
   using: composite
   steps:
+
+    # Runs first so the multi-GB Gradle caches restored below (and saved in the post step) fit.
+    - name: Free disk space
+      if: inputs.free-disk-space == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        echo "Before:"
+        df -h /
+
+        # Plain rm -rf (fast); /usr/local/lib/android (Android SDK) is intentionally kept.
+        sudo rm -rf \
+          /usr/share/dotnet \
+          /opt/ghc \
+          /usr/local/.ghcup \
+          /opt/hostedtoolcache/CodeQL \
+          /usr/local/share/boost \
+          /usr/local/share/powershell || true
+
+        echo "After:"
+        df -h /
 
     - name: Setup JDK
       uses: actions/setup-java@v5
