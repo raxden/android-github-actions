@@ -1,0 +1,163 @@
+name: "App CI: Release (reusable)"
+
+# Reusable workflow (workflow_call): builds the signed release AAB and publishes it to the Google Play
+# beta (open testing) track. The app version is the release tag (MAJOR.MINOR.PATCH, created by
+# app-deploy.yml), passed by the caller as `tag`.
+# The caller (an app's `.github/workflows/ci_release.yml`) keeps the triggers (`release: created` and a
+# manual `workflow_dispatch` with a `tag` input), `run-name`, `concurrency` (never cancel an in-flight
+# Play upload) and `permissions` (the caller job must grant `contents: read`).
+# It needs the app's `.github/actions/` (synced from this repo): `./.github/actions/<name>` resolves
+# against the caller's checkout. See README.md for how to call it.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Existing tag to build and publish (MAJOR.MINOR.PATCH)'
+        type: string
+        required: true
+    secrets:
+      GRADLE_ENCRYPTION_KEY:
+        description: 'Base64 key used by setup-gradle to persist the configuration cache'
+        required: false
+      GRADLE_SECRETS:
+        description: 'Multi-line KEY=VALUE pairs written to config/secrets.properties by write-gradle-secrets. Empty/absent = the step is skipped'
+        required: false
+      SIGNING_FILES:
+        description: 'Signing files bundle used to sign the release AAB'
+        required: true
+      SERVICE_PLAY_CREDENTIALS:
+        description: 'Google Play service account credentials (base64) used to publish'
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  # Release (R8 + lint-vital) peaks on memory. Kotlin compiles inside the Gradle daemon (no
+  # separate Kotlin daemon JVM holding 2g idle while R8 runs) and at most 2 workers run in
+  # parallel, so the runner does not get killed by memory pressure ("shutdown signal"/stalled R8).
+  GRADLE_OPTS: >
+    -Dorg.gradle.jvmargs=-Xmx5g
+    -Dkotlin.compiler.execution.strategy=in-process
+    -Dorg.gradle.workers.max=2
+  # Retention days used for output files
+  RETENTION_DAYS: 1
+  # Build type
+  BUILD_TYPE: "Release"
+  # Artifact type
+  ARTIFACT_TYPE: "AAB"
+
+# A workflow run is made up of one or more jobs that can run sequentially or in parallel
+jobs:
+
+  # The version is the Git tag of the release (no committed version file): validated here once and
+  # reused by both jobs as -PappVersionName / -PappVersionCode.
+  version:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      name: ${{ steps.version.outputs.name }}
+      code: ${{ steps.version.outputs.code }}
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          sparse-checkout: .github
+          ref: ${{ inputs.tag }}
+
+      - name: App version
+        id: version
+        uses: ./.github/actions/app_version
+        with:
+          version: ${{ inputs.tag }}
+
+  build:
+    name: Build
+    needs: [ version ]
+    runs-on: ubuntu-latest
+    # Release assemble (R8 + lint-vital) took ~14 min when healthy
+    timeout-minutes: 40
+    # `secrets` is not available in step `if:`: expose whether Gradle secrets were passed through env.
+    env:
+      HAS_GRADLE_SECRETS: ${{ secrets.GRADLE_SECRETS != '' }}
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.tag }}
+
+      # Written only when the caller passes GRADLE_SECRETS (apps without Gradle secrets skip it).
+      - name: Configure Gradle secrets
+        if: env.HAS_GRADLE_SECRETS == 'true'
+        uses: ./.github/actions/write-gradle-secrets
+        with:
+          properties: ${{ secrets.GRADLE_SECRETS }}
+
+      - uses: ./.github/actions/setup
+        with:
+          build-logic-cache-path: build-logic/convention/build
+          free-disk-space: 'true'
+          gradle-cache-read-only: 'true'
+          gradle-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+
+      - name: Assemble ${{ env.BUILD_TYPE }}
+        uses: ./.github/actions/assemble
+        with:
+          build-type: ${{ env.BUILD_TYPE }}
+          artifact-type: ${{ env.ARTIFACT_TYPE }}
+          signing-files: ${{ secrets.SIGNING_FILES }}
+          retention-days: ${{ env.RETENTION_DAYS }}
+          gradle-args: >-
+            --configuration-cache
+            -PappVersionName=${{ needs.version.outputs.name }}
+            -PappVersionCode=${{ needs.version.outputs.code }}
+
+  deploy-playstore:
+    needs: [ version, build ]
+    name: Deploy to PlayStore
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HAS_GRADLE_SECRETS: ${{ secrets.GRADLE_SECRETS != '' }}
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: ./.github/actions/info
+
+      # Written only when the caller passes GRADLE_SECRETS (apps without Gradle secrets skip it).
+      - name: Configure Gradle secrets
+        if: env.HAS_GRADLE_SECRETS == 'true'
+        uses: ./.github/actions/write-gradle-secrets
+        with:
+          properties: ${{ secrets.GRADLE_SECRETS }}
+
+      - uses: ./.github/actions/setup
+        with:
+          build-logic-cache-path: build-logic/convention/build
+          gradle-cache-read-only: 'true'
+          gradle-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+
+      - name: Deploying in PlayStore
+        uses: ./.github/actions/deploy_playstore
+        with:
+          version-name: ${{ needs.version.outputs.name }}
+          version-code: ${{ needs.version.outputs.code }}
+          track: beta
+          build-type: ${{ env.BUILD_TYPE }}
+          artifact-type: ${{ env.ARTIFACT_TYPE }}
+          signing-files: ${{ secrets.SIGNING_FILES }}
+          service-credentials: ${{ secrets.SERVICE_PLAY_CREDENTIALS }}
+          # Publish the AAB downloaded from the build job instead of letting Gradle Play
+          # Publisher rebuild it (--artifact-dir removes the publishBundle -> bundleRelease
+          # dependency). The R8 mapping is already embedded in the AAB, so no mapping.txt
+          # is needed. The directory must directly contain the .aab (non-recursive match).
+          # The version properties are passed anyway: they are part of the configuration.
+          gradle-args: >-
+            --artifact-dir ${{ github.workspace }}/app/build/outputs/bundle/release
+            --configuration-cache --stacktrace
+            -PappVersionName=${{ needs.version.outputs.name }}
+            -PappVersionCode=${{ needs.version.outputs.code }}

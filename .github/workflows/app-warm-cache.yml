@@ -1,0 +1,179 @@
+name: "App Scheduled: Warm Gradle Cache (reusable)"
+
+# Reusable workflow (workflow_call): populates the Gradle cache on master so PR jobs (read-only cache)
+# reuse compiled outputs. The caller (an app's `.github/workflows/sch_warm_cache.yml`) keeps the triggers
+# (nightly cron, push on build-configuration paths, workflow_dispatch), `concurrency` (queue instead of
+# cancel: a cancelled warm-up must not leave a half-built Gradle home as the newest cache entry, PR jobs
+# restore the newest entry by key prefix) and `permissions` (the caller job must grant `contents: read`
+# and `actions: read`).
+# It needs the app's `.github/actions/` (synced from this repo). See README.md for how to call it.
+on:
+  workflow_call:
+    inputs:
+      unit-test-gradle-args:
+        description: 'Gradle args of the unit-test step; keep equal to the unit-test-gradle-args the app passes to app-ci.yml'
+        type: string
+        required: false
+        default: '--configuration-cache'
+      workflow-file:
+        description: 'File name of the CALLER workflow, used to find its last successful run. Empty = derived from the caller (GITHUB_WORKFLOW_REF)'
+        type: string
+        required: false
+        default: ''
+    secrets:
+      GRADLE_ENCRYPTION_KEY:
+        description: 'Base64 key used by setup-gradle to persist the configuration cache'
+        required: false
+      GRADLE_SECRETS:
+        description: 'Multi-line KEY=VALUE pairs written to config/secrets.properties by write-gradle-secrets. Empty/absent = the step is skipped'
+        required: false
+
+# Least privilege: read the repo and the run history of this workflow
+permissions:
+  contents: read
+  actions: read
+
+# KEEP STEP-FOR-STEP IDENTICAL WITH app-ci.yml (job `Lint, build and test`): step order (secrets ->
+# setup -> detekt -> assemble -> unit tests), composite actions, inputs and env. The configuration cache
+# saved here is reused by the PR job only if each Gradle step starts with the same file-system state
+# (secrets file written, ~/.config/.android created by the previous step...). Change one file, change
+# the other.
+# Allowed differences: skip check, cache read-write/cleanup, `!cancelled()` instead of fail-fast,
+# upload off, the final cache-save cleanup. app-ci.yml also has checkout fetch-depth 2, the `info`
+# action, `detect_code_changes` and a trailing "No code changes" echo that are absent here; none
+# of them runs Gradle, so they do not affect the configuration cache.
+# Version: like app-ci.yml, this workflow must NOT pass -PappVersionName/-PappVersionCode (defaults
+# 0.0.0-dev / 1): the version properties are Gradle inputs and would change the cached configuration.
+env:
+  # Must be identical in app-ci.yml, app-warm-cache.yml and app-deploy.yml so test/compile cache keys
+  # and configuration-cache entries match.
+  ORG_GRADLE_PROJECT_coverage: "false"
+  # Increase Gradle heap size to prevent OOM errors in large builds
+  GRADLE_OPTS: >
+    -Dorg.gradle.jvmargs=-Xmx4g
+    -Dkotlin.daemon.jvm.options=-Xmx2g
+
+jobs:
+
+  warm-cache:
+    name: Warm Gradle cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # `secrets` is not available in step `if:`: expose whether Gradle secrets were passed through env.
+    env:
+      HAS_GRADLE_SECRETS: ${{ secrets.GRADLE_SECRETS != '' }}
+
+    steps:
+      # Cheap first step (no checkout, no Gradle): on scheduled runs, skip the build when master
+      # has not changed since the last successful run of this workflow. Push and manual runs
+      # always warm.
+      - name: Check whether master changed since the last warm-up
+        id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          # In a called workflow GITHUB_WORKFLOW_REF is the CALLER's ref:
+          # `owner/repo/.github/workflows/<file>@<ref>`.
+          WORKFLOW_FILE_INPUT: ${{ inputs.workflow-file }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          WORKFLOW_FILE="$WORKFLOW_FILE_INPUT"
+          if [[ -z "$WORKFLOW_FILE" ]]; then
+            WORKFLOW_FILE="${GITHUB_WORKFLOW_REF#*/.github/workflows/}"
+            WORKFLOW_FILE="${WORKFLOW_FILE%%@*}"
+          fi
+
+          if [[ "${{ github.event_name }}" != "schedule" ]]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "Event ${{ github.event_name }}: always warm."
+            exit 0
+          fi
+
+          last=$(gh api -X GET "repos/${REPO}/actions/workflows/${WORKFLOW_FILE}/runs" \
+            -f status=success -f branch=master -f per_page=1 \
+            --jq '.workflow_runs[0].head_sha // empty')
+
+          if [[ -z "$last" ]]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "No previous successful run: warm."
+            exit 0
+          fi
+
+          if [[ "$last" == "${{ github.sha }}" ]]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "master unchanged since ${last:0:7}: skipping."
+            echo "Skipped: master unchanged since \`${last:0:7}\`." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "master changed since the last successful run: warm."
+          fi
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: steps.changes.outputs.skip != 'true'
+
+      # Written only when the caller passes GRADLE_SECRETS (apps without Gradle secrets skip it).
+      - name: Configure Gradle secrets
+        if: steps.changes.outputs.skip != 'true' && env.HAS_GRADLE_SECRETS == 'true'
+        uses: ./.github/actions/write-gradle-secrets
+        with:
+          properties: ${{ secrets.GRADLE_SECRETS }}
+
+      # Default (read-write) cache mode on master: stores compiled outputs so PR jobs, which
+      # use a read-only cache, reuse them in both the build and the unit tests jobs.
+      - uses: ./.github/actions/setup
+        if: steps.changes.outputs.skip != 'true'
+        with:
+          build-logic-cache-path: build-logic/convention/build
+          free-disk-space: 'true'
+          gradle-cache-cleanup: 'true'
+          gradle-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+          gradle-job-summary: always
+          robolectric-cache: 'true'
+
+      # The same composite actions as app-ci.yml (same tasks, same flags), so build-cache and
+      # configuration-cache entries written here match the ones PR jobs look up. Uploads are off:
+      # only the cache matters. Later steps run even if an earlier one failed, so one failure does
+      # not leave the other tasks cold.
+      - name: Warm detekt
+        if: steps.changes.outputs.skip != 'true'
+        uses: ./.github/actions/checkstyle
+        with:
+          retention-days: '1'
+
+      - name: Warm assemble
+        if: steps.changes.outputs.skip != 'true' && !cancelled()
+        uses: ./.github/actions/assemble
+        with:
+          build-type: Debug
+          artifact-type: APK
+          upload-files: 'false'
+
+      - name: Warm unit tests
+        if: steps.changes.outputs.skip != 'true' && !cancelled()
+        uses: ./.github/actions/unit_tests
+        with:
+          build-type: Debug
+          upload: 'false'
+          gradle-args: ${{ inputs.unit-test-gradle-args }}
+
+      # setup-gradle saves the caches in its post step, after this one. Without free space the
+      # ~2.7 GB transforms entry failed to save ("No space left on device") and the Gradle home
+      # entry referenced it, so PR jobs could not reuse transforms or the configuration cache.
+      # Only module build outputs go: ~/.gradle, the root .gradle/configuration-cache and
+      # build-logic/convention/build (saved by the setup action's post step) stay.
+      - name: Free disk space for the cache save
+        if: always() && steps.changes.outputs.skip != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Before:"
+          df -h /
+          find . -type d -name build -not -path '*/node_modules/*' -not -path './.git/*' \
+            -not -path './.gradle/*' \
+            -not -path './build-logic/convention/build' -not -path './build-logic/convention/build/*' \
+            -prune -exec rm -rf {} +
+          echo "After:"
+          df -h /
