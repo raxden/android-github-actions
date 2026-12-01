@@ -1,0 +1,65 @@
+name: "App MAN: Publish Play listing (reusable)"
+
+# Reusable workflow (workflow_call): publishes the Play Store listing (texts, contact email and graphics
+# under app/src/main/play/) to Google Play Console using Gradle Play Publisher's publishListing task.
+# The caller (an app's `.github/workflows/man_publish_listing.yml`) keeps the `workflow_dispatch`
+# trigger, `concurrency` and `permissions` (the caller job must grant `contents: read`).
+# It needs the app's `.github/actions/` (synced from this repo). See README.md for how to call it.
+on:
+  workflow_call:
+    secrets:
+      GRADLE_ENCRYPTION_KEY:
+        description: 'Base64 key used by setup-gradle to persist the configuration cache'
+        required: false
+      SERVICE_PLAY_CREDENTIALS:
+        description: 'Google Play service account credentials (base64 encoded)'
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  # Increase Gradle heap size to prevent OOM errors in large builds
+  GRADLE_OPTS: >
+    -Dorg.gradle.jvmargs=-Xmx4g
+    -Dkotlin.daemon.jvm.options=-Xmx2g
+
+jobs:
+  publish-listing:
+    name: Publish listing to Play Console
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - uses: ./.github/actions/setup
+        with:
+          gradle-cache-read-only: 'true'
+          gradle-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+
+      # SERVICE_PLAY_CREDENTIALS is base64 encoded, like in app-release.yml (deploy_playstore)
+      - name: Write service credentials
+        shell: bash
+        env:
+          SERVICE_PLAY_CREDENTIALS: ${{ secrets.SERVICE_PLAY_CREDENTIALS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p config
+          printf '%s' "$SERVICE_PLAY_CREDENTIALS" | base64 -d > config/service_play_credentials.json
+          if [ ! -s config/service_play_credentials.json ]; then
+            echo "::error::SERVICE_PLAY_CREDENTIALS is empty or not set"
+            exit 1
+          fi
+
+      - name: Publish listing
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew publishListing --configuration-cache --stacktrace
+
+      - name: Remove service credentials
+        if: always()
+        shell: bash
+        run: rm -f ./config/service_play_credentials.json
