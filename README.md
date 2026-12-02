@@ -1,48 +1,82 @@
 # android-github-actions
 
-Shared GitHub composite actions for the RaxdenStudios Android repos. They are
-synced into each consumer's `.github/actions/` with the Gradle task
-`downloadGithubActions` (from `android-convention`).
+Shared GitHub composite actions for the RaxdenStudios Android repos.
 
-## Layout
+## Usage
 
+Every action lives at the repository root and is consumed remotely:
+
+```yaml
+- uses: raxden/android-github-actions/<name>@master
+  with:
+    ...
 ```
-actions/common/<name>/action.yml    -> every repo
-actions/app/<name>/action.yml       -> apps: RadioSquare, SquareBits, EuriborToday
-actions/library/<name>/action.yml   -> libraries: android-commons, android-platform, android-components
-.github/actions/<name>/action.yml   -> LEGACY, see below
+
+Example:
+
+```yaml
+- uses: raxden/android-github-actions/setup@master
+- uses: raxden/android-github-actions/unit_tests@master
 ```
 
-- A consumer receives `actions/common/*` plus `actions/<its project type>/*`,
-  copied flat into its `.github/actions/`. Workflows keep referencing
-  `./.github/actions/<name>`.
-- Action names must be unique across the three folders, because they are
-  flattened into one directory.
-- Classification rule: used only by apps -> `app`; only by libraries ->
-  `library`; by both (or by none) -> `common`. `setup` and
-  `write-gradle-secrets` are always `common`.
+`@master` can be replaced with any branch, tag or commit SHA to pin a version.
+Note that `@master` propagates every change of a shared action to all repos
+instantly. To test a risky change, open a draft PR in the consumer repo that
+uses `@my-branch` and switch back to `@master` once the change is merged.
 
-| Folder | Actions |
+## Actions
+
+### Common (every repo)
+
+| Action | Description |
 |---|---|
-| `common` | assemble, checkstyle, info, pr_info, reports, setup, unit_tests, workflow_run, write-gradle-secrets |
-| `app` | app_version, deploy_firebase, deploy_playstore, detect_code_changes, get_fcm_access_token, send_fcm_notification |
-| `library` | bump_module_version, compute_changed_modules, get_module_version, git_sync, publish, trigger_convention_update |
+| `assemble` | Assemble artifacts and optionally upload outputs to GitHub |
+| `checkstyle` | Runs Detekt and uploads the reports as an artifact |
+| `info` | Writes a workflow summary table with event, repo, ref, actor and runner details |
+| `pr_info` | Resolves pull-request metadata and infers a suggested semver bump from the title |
+| `reports` | Generates JaCoCo coverage reports and sends them to Codecov |
+| `setup` | Installs the JDK and configures Gradle with optional dependency caching |
+| `unit_tests` | Runs unit tests via Gradle and optionally uploads reports and coverage outputs |
+| `write-gradle-secrets` | Writes explicitly provided KEY=VALUE pairs to a Gradle properties file |
 
-## Legacy `.github/actions/`
+### App
 
-`.github/actions/` is the old layout, still read by consumers that have not yet
-migrated to the per-project-type download. It is frozen (do not edit it; change
-`actions/` instead) and will be removed once every repo uses the new task.
+| Action | Description |
+|---|---|
+| `app_version` | Validates a MAJOR.MINOR.PATCH version and derives the Android versionCode |
+| `deploy_firebase` | Deploys a build to Firebase App Distribution |
+| `deploy_playstore` | Publishes a previously assembled AAB to Google Play Console |
+| `detect_code_changes` | Classifies changed files as code / non-code so heavy jobs can be skipped |
+| `get_fcm_access_token` | Generates an OAuth2 access token from a Firebase service account |
+| `send_fcm_notification` | Sends a pre-built FCM message via the HTTP v1 API |
+
+### Library
+
+| Action | Description |
+|---|---|
+| `bump_module_version` | Increments the version of Gradle modules, commits and optionally pushes |
+| `compute_changed_modules` | Detects changed Gradle modules and returns a JSON array for a matrix |
+| `get_module_version` | Reads the version of a module from its version.properties |
+| `git_sync` | Pulls the latest remote changes and rebases the current branch |
+| `publish` | Signs and publishes modules to Maven Central Portal |
+| `trigger_convention_update` | Triggers a repository_dispatch on android-convention to update the BOM version |
+
+## Legacy layout
+
+`actions/` (grouped by project type) and `.github/actions/` are legacy. They
+are kept temporarily because consumers that still use the `downloadGithubActions`
+Gradle task (from `android-convention`) read them. They are frozen and will be
+removed once every repo uses the root-level actions. Until then, apply any
+action change to the root-level copy as well.
 Do not add `.github/workflows/` to this repo: the old task would replace the
 consumers' workflows with it.
 
 ## Repo-specific actions
 
 Actions that only make sense in one repo belong in that repo's
-`.github/local-actions/<name>/action.yml`. They are never synced or overwritten.
+`.github/local-actions/<name>/action.yml`.
 
 ## Editing
 
-Edit the action under `actions/<type>/<name>/` here, then re-run
-`downloadGithubActions` in each consumer. Local edits in a consumer's
-`.github/actions/` are overwritten on the next sync.
+Edit the action at `<name>/action.yml` in this repo. Changes reach consumers
+using `@master` as soon as they are merged.
