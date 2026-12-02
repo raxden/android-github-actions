@@ -61,16 +61,6 @@ uses `@my-branch` and switch back to `@master` once the change is merged.
 | `publish` | Signs and publishes modules to Maven Central Portal |
 | `trigger_convention_update` | Triggers a repository_dispatch on android-convention to update the BOM version |
 
-## Legacy layout
-
-`actions/` (grouped by project type) and `.github/actions/` are legacy. They
-are kept temporarily because consumers that still use the `downloadGithubActions`
-Gradle task (from `android-convention`) read them. They are frozen and will be
-removed once every repo uses the root-level actions. Until then, apply any
-action change to the root-level copy as well.
-Do not add `.github/workflows/` to this repo: the old task would replace the
-consumers' workflows with it.
-
 ## Repo-specific actions
 
 Actions that only make sense in one repo belong in that repo's
