@@ -1,0 +1,48 @@
+name: 'App version'
+description: 'Validates a MAJOR.MINOR.PATCH version (a Git tag, no prefix) and derives the Android versionCode (MAJOR*10000000 + MINOR*100000 + PATCH; limits PATCH <= 99999, MINOR <= 99, MAJOR <= 209). Pass the outputs to Gradle as -PappVersionName / -PappVersionCode. Needs no checkout and no Gradle.'
+
+inputs:
+  version:
+    description: 'Version / tag name, strictly MAJOR.MINOR.PATCH'
+    required: true
+
+outputs:
+  name:
+    description: 'Validated version name (the input, unchanged)'
+    value: ${{ steps.compute.outputs.name }}
+  code:
+    description: 'Android versionCode'
+    value: ${{ steps.compute.outputs.code }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Validate version and compute code
+      id: compute
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+
+        if [[ ! "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+          echo "::error title=Invalid version::'${VERSION}' is not MAJOR.MINOR.PATCH"
+          exit 1
+        fi
+
+        major=$(( 10#${BASH_REMATCH[1]} ))
+        minor=$(( 10#${BASH_REMATCH[2]} ))
+        patch=$(( 10#${BASH_REMATCH[3]} ))
+
+        # versionCode = MAJOR*10000000 + MINOR*100000 + PATCH (Play max 2100000000)
+        if (( patch > 99999 || minor > 99 || major > 209 )); then
+          echo "::error title=Version out of range::'${VERSION}' exceeds the versionCode limits (PATCH <= 99999, MINOR <= 99, MAJOR <= 209)"
+          exit 1
+        fi
+
+        code=$(( major * 10000000 + minor * 100000 + patch ))
+        echo "Version $VERSION -> versionCode $code"
+        {
+          echo "name=$VERSION"
+          echo "code=$code"
+        } >> "$GITHUB_OUTPUT"
