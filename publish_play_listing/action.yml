@@ -1,0 +1,47 @@
+name: Publish Play listing
+description: >-
+  Publishes the Play Store listing (texts and graphics under
+  app/src/main/play/listings) to Google Play Console with Gradle Play
+  Publisher's publishListing task. Decodes the service account credentials to
+  config/service_play_credentials.json (same file as deploy_playstore) and
+  removes it at the end, even on failure. Needs a checkout and the `setup`
+  action (JDK + Gradle) run before it.
+
+inputs:
+  service-credentials:
+    description: 'Base64-encoded Google service account JSON used to authenticate with the Play Developer API'
+    required: true
+  gradle-args:
+    description: 'Extra Gradle arguments appended to the publishListing task (whitespace-separated, no quoting)'
+    required: false
+    default: '--configuration-cache --stacktrace'
+
+runs:
+  using: composite
+  steps:
+    - name: Decode service credentials
+      shell: bash
+      env:
+        SERVICE_CREDENTIALS: ${{ inputs.service-credentials }}
+      run: |
+        set -euo pipefail
+        umask 077
+        mkdir -p ./config
+        printf '%s' "$SERVICE_CREDENTIALS" | base64 -d > ./config/service_play_credentials.json
+        chmod 600 ./config/service_play_credentials.json
+
+    - name: Publish listing
+      shell: bash
+      env:
+        GRADLE_ARGS: ${{ inputs.gradle-args }}
+      run: |
+        set -euo pipefail
+        read -r -a args <<< "$GRADLE_ARGS"
+        echo "::group::./gradlew publishListing"
+        ./gradlew publishListing "${args[@]}"
+        echo "::endgroup::"
+
+    - name: Remove service credentials
+      if: always()
+      shell: bash
+      run: rm -f ./config/service_play_credentials.json
