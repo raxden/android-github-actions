@@ -1,10 +1,14 @@
 name: 'App version'
-description: 'Validates a MAJOR.MINOR.PATCH version (a Git tag, no prefix) and derives the Android versionCode (MAJOR*10000000 + MINOR*100000 + PATCH; limits PATCH <= 99999, MINOR <= 99, MAJOR <= 209). Pass the outputs to Gradle as -PappVersionName / -PappVersionCode. Needs no checkout and no Gradle.'
+description: 'Validates a MAJOR.MINOR.PATCH version (a Git tag, no prefix) and derives the Android versionCode (MAJOR*10000000 + MINOR*100000 + PATCH; limits PATCH <= 99999, MINOR <= 99, MAJOR <= 209). Pass the outputs to Gradle as -PappVersionName / -PappVersionCode. Needs no checkout and no Gradle, except with must-exist, which needs a checkout that contains the tags.'
 
 inputs:
   version:
     description: 'Version / tag name, strictly MAJOR.MINOR.PATCH'
     required: true
+  must-exist:
+    description: "'true' to also require that the tag refs/tags/<version> exists in the current checkout (fails with 'Unknown tag' otherwise). Needs a checkout that contains the tags (fetch-depth: 0 or fetch-tags: true). Default 'false' does not touch git."
+    required: false
+    default: 'false'
 
 outputs:
   name:
@@ -22,11 +26,17 @@ runs:
       shell: bash
       env:
         VERSION: ${{ inputs.version }}
+        MUST_EXIST: ${{ inputs.must-exist }}
       run: |
         set -euo pipefail
 
         if [[ ! "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
           echo "::error title=Invalid version::'${VERSION}' is not MAJOR.MINOR.PATCH"
+          exit 1
+        fi
+
+        if [[ "$MUST_EXIST" == "true" ]] && ! git rev-parse -q --verify "refs/tags/${VERSION}" > /dev/null; then
+          echo "::error title=Unknown tag::Tag '${VERSION}' does not exist"
           exit 1
         fi
 
