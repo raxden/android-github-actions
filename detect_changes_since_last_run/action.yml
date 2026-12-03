@@ -1,0 +1,57 @@
+name: Detect changes since last run
+description: >-
+  Compares the current commit with the head of the last successful run of the
+  same workflow on the current ref and reports whether it changed. It decides
+  nothing: the caller gates its steps on the `changed` output. Takes no inputs:
+  the workflow file comes from github.workflow_ref, the ref from
+  github.ref_name and the token from github.token. The calling job needs
+  `actions: read` permission; no checkout is needed (gh uses the API).
+  Typical use: a scheduled job runs it with `if: github.event_name ==
+  'schedule'` and gates its steps on `steps.<id>.outputs.changed != 'false'`.
+
+outputs:
+  changed:
+    description: "'false' when the current commit equals the head of the last successful run, otherwise 'true' (also when there is no previous successful run)"
+    value: ${{ steps.check.outputs.changed }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check whether the commit changed since the last successful run
+      id: check
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        CURRENT_SHA: ${{ github.sha }}
+        WORKFLOW_REF: ${{ github.workflow_ref }}
+        BRANCH: ${{ github.ref_name }}
+      run: |
+        set -euo pipefail
+
+        # owner/repo/.github/workflows/<file>@refs/heads/<branch> -> <file>
+        path="${WORKFLOW_REF%%@*}"
+        WORKFLOW_FILE="${path##*/}"
+        if [[ "$path" != *".github/workflows/"* || -z "$WORKFLOW_FILE" ]]; then
+          echo "::error::Cannot derive the workflow file from workflow_ref '${WORKFLOW_REF}'."
+          exit 1
+        fi
+
+        last=$(gh api -X GET "repos/${REPO}/actions/workflows/${WORKFLOW_FILE}/runs" \
+          -f status=success -f branch="$BRANCH" -f per_page=1 \
+          --jq '.workflow_runs[0].head_sha // empty')
+
+        if [[ -z "$last" ]]; then
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "No successful run yet: changed."
+          exit 0
+        fi
+
+        if [[ "$last" == "$CURRENT_SHA" ]]; then
+          echo "changed=false" >> "$GITHUB_OUTPUT"
+          echo "${BRANCH} unchanged since ${last:0:7}."
+          echo "\`${BRANCH}\` unchanged since the last successful run (\`${last:0:7}\`)." >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "${BRANCH} changed since ${last:0:7}."
+        fi

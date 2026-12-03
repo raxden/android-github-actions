@@ -33,11 +33,11 @@ uses `@my-branch` and switch back to `@master` once the change is merged.
 | `assemble` | Assemble artifacts and optionally upload outputs to GitHub |
 | `checkstyle` | Runs Detekt and uploads the reports as an artifact |
 | `clean_gradle_caches` | Deletes superseded Gradle entries of the Actions cache on a ref (dry run by default, safety guard on the newest warm-cache entry) |
+| `detect_changes_since_last_run` | Reports whether the current commit changed since the last successful run of the same workflow (e.g. to skip unchanged scheduled runs) |
 | `info` | Writes a workflow summary table with event, repo, ref, actor and runner details |
 | `pr_info` | Resolves pull-request metadata and infers a suggested semver bump from the title |
 | `reports` | Generates JaCoCo coverage reports and sends them to Codecov |
 | `setup` | Installs the JDK and configures Gradle with optional dependency caching |
-| `skip_if_unchanged` | Skips scheduled warm-ups when the default branch has not changed since the last successful run of the same workflow |
 | `unit_tests` | Runs unit tests via Gradle and optionally uploads reports and coverage outputs |
 | `write-gradle-secrets` | Writes explicitly provided KEY=VALUE pairs to a Gradle properties file |
 
