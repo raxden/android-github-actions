@@ -37,6 +37,7 @@ uses `@my-branch` and switch back to `@master` once the change is merged.
 | `pr_info` | Resolves pull-request metadata and infers a suggested semver bump from the title |
 | `reports` | Generates JaCoCo coverage reports and sends them to Codecov |
 | `setup` | Installs the JDK and configures Gradle with optional dependency caching |
+| `skip_if_unchanged` | Skips scheduled warm-ups when the default branch has not changed since the last successful run of the same workflow |
 | `unit_tests` | Runs unit tests via Gradle and optionally uploads reports and coverage outputs |
 | `write-gradle-secrets` | Writes explicitly provided KEY=VALUE pairs to a Gradle properties file |
 

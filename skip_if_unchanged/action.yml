@@ -1,0 +1,78 @@
+name: Skip if unchanged
+description: >-
+  Decides whether a scheduled run can be skipped because the branch has not
+  changed since the last successful run of the same workflow. Non-scheduled
+  events never skip. The calling job needs `actions: read` permission; no
+  checkout is needed (gh uses the API). Run it before any Gradle step: it does
+  not touch the filesystem.
+
+inputs:
+  workflow-file:
+    description: "Workflow file name (e.g. sch_warm_cache.yml); empty = derived from github.workflow_ref"
+    required: false
+    default: ''
+  branch:
+    description: "Branch whose last successful run is compared with the current sha"
+    required: false
+    default: 'master'
+  token:
+    description: "Token used by gh (needs actions: read)"
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  skip:
+    description: "'true' when the branch is unchanged since the last successful run, otherwise 'false'"
+    value: ${{ steps.check.outputs.skip }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check whether the branch changed since the last successful run
+      id: check
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REPO: ${{ github.repository }}
+        EVENT_NAME: ${{ github.event_name }}
+        CURRENT_SHA: ${{ github.sha }}
+        WORKFLOW_REF: ${{ github.workflow_ref }}
+        WORKFLOW_FILE: ${{ inputs.workflow-file }}
+        BRANCH: ${{ inputs.branch }}
+      run: |
+        set -euo pipefail
+
+        if [[ "$EVENT_NAME" != "schedule" ]]; then
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "Event ${EVENT_NAME}: always warm."
+          exit 0
+        fi
+
+        if [[ -z "$WORKFLOW_FILE" ]]; then
+          # owner/repo/.github/workflows/<file>@refs/heads/<branch> -> <file>
+          path="${WORKFLOW_REF%%@*}"
+          WORKFLOW_FILE="${path##*/}"
+          if [[ "$path" != *".github/workflows/"* || -z "$WORKFLOW_FILE" ]]; then
+            echo "::error::Cannot derive the workflow file from workflow_ref '${WORKFLOW_REF}'; set the workflow-file input."
+            exit 1
+          fi
+        fi
+
+        last=$(gh api -X GET "repos/${REPO}/actions/workflows/${WORKFLOW_FILE}/runs" \
+          -f status=success -f branch="$BRANCH" -f per_page=1 \
+          --jq '.workflow_runs[0].head_sha // empty')
+
+        if [[ -z "$last" ]]; then
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "No previous successful run: warm."
+          exit 0
+        fi
+
+        if [[ "$last" == "$CURRENT_SHA" ]]; then
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+          echo "${BRANCH} unchanged since ${last:0:7}: skipping."
+          echo "Skipped: ${BRANCH} unchanged since \`${last:0:7}\`." >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "${BRANCH} changed since the last successful run: warm."
+        fi
