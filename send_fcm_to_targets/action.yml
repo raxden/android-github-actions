@@ -2,7 +2,8 @@ name: Send FCM to targets
 description: >-
   Sends one data-only, high-priority FCM message per target (device token,
   topic or condition) through the Firebase Cloud Messaging HTTP v1 API and
-  writes a per-target summary table. `targets` is the compact JSON array
+  writes a per-target summary table. The optional `ttl` input (FCM duration
+  string such as 3600s) sets `android.ttl`; empty sends no ttl. `targets` is the compact JSON array
   produced by `fcm_timezone_targets`: [{"label", "kind", "value"}]. Every
   message carries `data.payload` set to the `payload` input. A failed send
   does not stop the next ones; the step fails at the end if any send failed.
@@ -28,6 +29,10 @@ inputs:
     description: "Android message priority"
     required: false
     default: 'HIGH'
+  ttl:
+    description: 'Optional android.ttl as an FCM duration string, e.g. 3600s; empty sends no ttl field'
+    required: false
+    default: ''
   title:
     description: "Heading of the step summary"
     required: false
@@ -53,6 +58,7 @@ runs:
         TARGETS: ${{ inputs.targets }}
         PAYLOAD: ${{ inputs.payload }}
         PRIORITY: ${{ inputs.priority }}
+        TTL: ${{ inputs.ttl }}
         SUMMARY_TITLE: ${{ inputs.title }}
       run: |
         set -euo pipefail
@@ -79,6 +85,11 @@ runs:
 
         if ! jq -e . <<< "$PAYLOAD" > /dev/null 2>&1; then
           echo "::error::payload is not valid JSON"
+          exit 1
+        fi
+
+        if [[ -n "$TTL" && ! "$TTL" =~ ^[0-9]+(\.[0-9]{1,9})?s$ ]]; then
+          echo "::error::ttl must be an FCM duration string such as 3600s (digits, optional fraction of up to 9 digits, suffix s)"
           exit 1
         fi
 
@@ -109,11 +120,12 @@ runs:
             --argjson entry "$ENTRY" \
             --arg payload "$PAYLOAD" \
             --arg priority "$PRIORITY" \
+            --arg ttl "$TTL" \
             '{
               message: (
                 {
                   data: { payload: $payload },
-                  android: { priority: $priority }
+                  android: ({ priority: $priority } + (if $ttl == "" then {} else { ttl: $ttl } end))
                 } + { ($entry.kind): $entry.value }
               )
             }')"
