@@ -1,0 +1,150 @@
+name: Create version tag
+description: >-
+  Creates the next MAJOR.MINOR.PATCH annotated tag on the current commit
+  (GITHUB_SHA) and pushes it, or reuses the MAJOR.MINOR.PATCH tag the commit
+  already has (re-run). Callers pass `title` (the PR title or commit subject)
+  and optionally `pr-number`, typically from the `pr_info` outputs `title` and
+  `number`. The bump comes from the leading [Type] of the title ([Major] ->
+  major, [Feature] -> minor, anything else or no match -> patch); the `bump`
+  output of `pr_info` follows different rules and is NOT used. The next
+  version is the highest existing MAJOR.MINOR.PATCH tag (sort -V) bumped
+  accordingly; when the push is rejected because a concurrent run took the
+  name, it fetches the tags again and retries (up to 5 attempts). It fails
+  when no base tag exists. The tag annotation is the title, with ` (#N)`
+  appended when `pr-number` is set and the title does not already contain
+  `#N`. Runs in the checked-out repo, so the job needs `contents: write` (for
+  the push) and a checkout with `fetch-depth: 0` (full history and tags).
+  Tags pushed with GITHUB_TOKEN do not trigger other workflows.
+
+inputs:
+  title:
+    description: "PR title or commit subject; its leading [Type] decides the bump and it is the tag annotation. Treated as untrusted (passed via env only)"
+    required: true
+  pr-number:
+    description: "PR number appended to the annotation as (#N) when the title does not already contain it"
+    required: false
+    default: ''
+  git-user-name:
+    description: "Tagger name"
+    required: false
+    default: 'github-actions[bot]'
+  git-user-email:
+    description: "Tagger email"
+    required: false
+    default: '41898282+github-actions[bot]@users.noreply.github.com'
+  dry-run:
+    description: "'true' computes and logs the next version without creating or pushing the tag"
+    required: false
+    default: 'false'
+
+outputs:
+  version:
+    description: "The new tag, or the tag reused from the commit (in a dry run, the tag that would be created)"
+    value: ${{ steps.tag.outputs.version }}
+  reused:
+    description: "'true' when the commit already had a MAJOR.MINOR.PATCH tag and it was reused, otherwise 'false'"
+    value: ${{ steps.tag.outputs.reused }}
+  previous:
+    description: "Base tag the new version was bumped from (empty when reused)"
+    value: ${{ steps.tag.outputs.previous }}
+  bump:
+    description: "Bump applied, major | minor | patch (empty when a tag was reused)"
+    value: ${{ steps.tag.outputs.bump }}
+
+runs:
+  using: composite
+  steps:
+    - name: Create or reuse the version tag
+      id: tag
+      shell: bash
+      env:
+        TITLE: ${{ inputs.title }}
+        PR_NUMBER: ${{ inputs.pr-number }}
+        TAG_USER_NAME: ${{ inputs.git-user-name }}
+        TAG_USER_EMAIL: ${{ inputs.git-user-email }}
+        DRY_RUN: ${{ inputs.dry-run }}
+      run: |
+        set -euo pipefail
+
+        echo "Title: $TITLE"
+        type=""
+        if [[ "$TITLE" =~ ^[[:space:]]*\[([^]]+)\] ]]; then
+          type=$(printf '%s' "${BASH_REMATCH[1]}" | tr '[:upper:]' '[:lower:]')
+        fi
+        case "$type" in
+          major) BUMP=major ;;
+          feature) BUMP=minor ;;
+          *) BUMP=patch ;;
+        esac
+        echo "Type: ${type:-<none>} -> bump: $BUMP"
+
+        msg="$TITLE"
+        if [[ -n "$PR_NUMBER" && "$TITLE" != *"#${PR_NUMBER}"* ]]; then
+          msg="$TITLE (#${PR_NUMBER})"
+        fi
+
+        re='^[0-9]+\.[0-9]+\.[0-9]+$'
+        sha="${GITHUB_SHA}"
+
+        write_output() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
+
+        # Re-run of the same commit: reuse its tag instead of bumping again.
+        existing=$(git tag --points-at "$sha" | grep -E "$re" | sort -V | tail -n 1 || true)
+        if [[ -n "$existing" ]]; then
+          echo "Commit already tagged $existing: reusing it."
+          write_output version "$existing"
+          write_output reused true
+          write_output previous ""
+          write_output bump ""
+          echo "Reused tag \`$existing\`." >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+        fi
+
+        for attempt in 1 2 3 4 5; do
+          git fetch --force --tags origin
+
+          latest=$(git tag --list | grep -E "$re" | sort -V | tail -n 1 || true)
+          if [[ -z "$latest" ]]; then
+            echo "::error title=No base tag::No MAJOR.MINOR.PATCH tag exists; create the baseline tag first."
+            exit 1
+          fi
+
+          IFS=. read -r major minor patch <<< "$latest"
+          major=$((10#$major)); minor=$((10#$minor)); patch=$((10#$patch))
+          case "$BUMP" in
+            major) major=$((major + 1)); minor=0; patch=0 ;;
+            minor) minor=$((minor + 1)); patch=0 ;;
+            patch) patch=$((patch + 1)) ;;
+          esac
+          new="${major}.${minor}.${patch}"
+          echo "Attempt $attempt: $latest -> $new"
+
+          if [[ "$DRY_RUN" == "true" ]]; then
+            echo "Dry run: would create tag $new (bump: $BUMP, previous $latest)."
+            write_output version "$new"
+            write_output reused false
+            write_output previous "$latest"
+            write_output bump "$BUMP"
+            echo "Dry run: next tag would be \`$new\` (bump: $BUMP, previous \`$latest\`)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          git -c user.name="$TAG_USER_NAME" -c user.email="$TAG_USER_EMAIL" \
+            tag -a "$new" -m "$msg" "$sha"
+          # Plain push of a new tag: rejected when the name already exists on the remote.
+          if git push origin "refs/tags/$new"; then
+            write_output version "$new"
+            write_output reused false
+            write_output previous "$latest"
+            write_output bump "$BUMP"
+            echo "Created tag \`$new\` (bump: $BUMP, previous \`$latest\`) on \`${sha:0:7}\`." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          echo "Push of $new rejected (tag taken by a concurrent run?); retrying."
+          git tag -d "$new" || true
+          sleep $((attempt * 3))
+        done
+
+        echo "::error title=Tag failed::Could not push a new tag after 5 attempts."
+        exit 1
