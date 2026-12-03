@@ -36,6 +36,7 @@ uses `@my-branch` and switch back to `@master` once the change is merged.
 | `detect_changes_since_last_run` | Reports whether the current commit changed since the last successful run of the same workflow (e.g. to skip unchanged scheduled runs) |
 | `info` | Writes a workflow summary table with event, repo, ref, actor and runner details |
 | `pr_info` | Resolves pull-request metadata and infers a suggested semver bump from the title |
+| `prune_build_outputs` | Deletes the module `build` directories to free disk space before the Gradle cache is saved, keeping the included-build output path |
 | `reports` | Generates JaCoCo coverage reports and sends them to Codecov |
 | `setup` | Installs the JDK and configures Gradle with optional dependency caching |
 | `unit_tests` | Runs unit tests via Gradle and optionally uploads reports and coverage outputs |
