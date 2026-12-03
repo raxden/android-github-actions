@@ -1,0 +1,67 @@
+name: Has PR label
+description: >-
+  Reports whether the pull request associated with the current commit
+  (github.sha, first PR returned by the commits/<sha>/pulls API) carries a
+  label. It decides nothing: the caller gates its steps on the `found` output.
+  Fails open to 'false': an API error is logged as a warning and reported as
+  not found, so a gate that requires the label (e.g. an opt-in deploy) stays
+  closed and the step never fails the job; re-run the job to retry. A commit
+  without PR (direct push) also reports 'false'. The token comes from
+  github.token and the repo from github.repository. The calling job needs
+  `pull-requests: read` and `contents: read` permissions; no checkout is
+  needed (gh uses the API). Typical use: `if: steps.<id>.outputs.found ==
+  'true'` after a push to the default branch.
+
+inputs:
+  label:
+    description: "Exact label name to look for (case-sensitive, e.g. 'deploy'; 'deploy-later' does not match 'deploy')"
+    required: true
+
+outputs:
+  found:
+    description: "'true' when the associated PR has the label, otherwise 'false' (no PR, label absent or API error)"
+    value: ${{ steps.check.outputs.found }}
+  pr-number:
+    description: "Number of the associated PR, empty when none is found (e.g. direct push or API error)"
+    value: ${{ steps.check.outputs.pr-number }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the PR label
+      id: check
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        SHA: ${{ github.sha }}
+        LABEL: ${{ inputs.label }}
+      run: |
+        set -euo pipefail
+
+        found=false
+        number=""
+
+        # First PR of the commit: its number on the first line, then one label per line.
+        if ! response=$(gh api "repos/${REPO}/commits/${SHA}/pulls" \
+          --jq '.[0] | select(. != null) | .number, (.labels[].name)'); then
+          echo "::warning::Could not read the PRs of ${SHA:0:7}; reporting the '${LABEL}' label as not found."
+          response=""
+        fi
+
+        number=$(sed -n '1p' <<< "$response")
+
+        if [[ -z "$number" ]]; then
+          echo "No PR found for ${SHA:0:7} (direct push)"
+        else
+          labels=$(sed '1d' <<< "$response")
+          if grep -qxF -- "$LABEL" <<< "$labels"; then
+            found=true
+            echo "PR #${number} has the '${LABEL}' label"
+          else
+            echo "PR #${number} has no '${LABEL}' label"
+          fi
+        fi
+
+        echo "found=${found}" >> "$GITHUB_OUTPUT"
+        echo "pr-number=${number}" >> "$GITHUB_OUTPUT"
