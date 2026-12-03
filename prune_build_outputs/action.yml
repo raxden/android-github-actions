@@ -1,0 +1,40 @@
+name: Prune build outputs
+description: >-
+  Deletes the `build` directories of the workspace (module build outputs) to
+  free disk space, keeping ~/.gradle, the root `.gradle` (configuration cache)
+  and one included-build output path. Intended to run right before the job
+  ends so the post step of `setup` (setup-gradle cache save) has disk space:
+  without free space the ~2.7 GB transforms entry failed to save with "No
+  space left on device". No checkout is needed, but it works on the current
+  directory (the checked-out workspace).
+
+inputs:
+  keep:
+    description: "Path of the included build outputs that must NOT be deleted (same value passed to setup as build-logic-cache-path)"
+    required: false
+    default: 'build-logic/convention/build'
+
+runs:
+  using: composite
+  steps:
+    - name: Prune build directories
+      shell: bash
+      env:
+        KEEP: ${{ inputs.keep }}
+      run: |
+        set -euo pipefail
+
+        keep="${KEEP#./}"
+        keep="${keep%/}"
+        args=()
+        if [[ -n "$keep" ]]; then
+          args=(-not -path "./$keep" -not -path "./$keep/*")
+        fi
+
+        echo "Before:"
+        df -h /
+        find . -type d -name build -not -path '*/node_modules/*' -not -path './.git/*' \
+          -not -path './.gradle/*' ${args[@]+"${args[@]}"} \
+          -prune -exec rm -rf {} +
+        echo "After:"
+        df -h /
