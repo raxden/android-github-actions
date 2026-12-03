@@ -1,24 +1,13 @@
 name: Skip if unchanged
 description: >-
-  Decides whether a scheduled run can be skipped because the branch has not
-  changed since the last successful run of the same workflow. Non-scheduled
-  events never skip. The calling job needs `actions: read` permission; no
-  checkout is needed (gh uses the API). Run it before any Gradle step: it does
-  not touch the filesystem.
-
-inputs:
-  workflow-file:
-    description: "Workflow file name (e.g. sch_warm_cache.yml); empty = derived from github.workflow_ref"
-    required: false
-    default: ''
-  branch:
-    description: "Branch whose last successful run is compared with the current sha"
-    required: false
-    default: 'master'
-  token:
-    description: "Token used by gh (needs actions: read)"
-    required: false
-    default: ${{ github.token }}
+  Decides whether a scheduled run can be skipped because the default branch has
+  not changed since the last successful run of the same workflow. Takes no
+  inputs: the workflow file comes from github.workflow_ref, the branch from
+  github.ref_name and the token from github.token. Non-scheduled events never
+  skip. The calling job needs `actions: read` permission; no checkout is
+  needed (gh uses the API). Run it before any Gradle step: it does not touch
+  the filesystem. Only meaningful on `schedule` (scheduled runs always run on
+  the default branch).
 
 outputs:
   skip:
@@ -32,13 +21,12 @@ runs:
       id: check
       shell: bash
       env:
-        GH_TOKEN: ${{ inputs.token }}
+        GH_TOKEN: ${{ github.token }}
         REPO: ${{ github.repository }}
         EVENT_NAME: ${{ github.event_name }}
         CURRENT_SHA: ${{ github.sha }}
         WORKFLOW_REF: ${{ github.workflow_ref }}
-        WORKFLOW_FILE: ${{ inputs.workflow-file }}
-        BRANCH: ${{ inputs.branch }}
+        BRANCH: ${{ github.ref_name }}
       run: |
         set -euo pipefail
 
@@ -48,14 +36,12 @@ runs:
           exit 0
         fi
 
-        if [[ -z "$WORKFLOW_FILE" ]]; then
-          # owner/repo/.github/workflows/<file>@refs/heads/<branch> -> <file>
-          path="${WORKFLOW_REF%%@*}"
-          WORKFLOW_FILE="${path##*/}"
-          if [[ "$path" != *".github/workflows/"* || -z "$WORKFLOW_FILE" ]]; then
-            echo "::error::Cannot derive the workflow file from workflow_ref '${WORKFLOW_REF}'; set the workflow-file input."
-            exit 1
-          fi
+        # owner/repo/.github/workflows/<file>@refs/heads/<branch> -> <file>
+        path="${WORKFLOW_REF%%@*}"
+        WORKFLOW_FILE="${path##*/}"
+        if [[ "$path" != *".github/workflows/"* || -z "$WORKFLOW_FILE" ]]; then
+          echo "::error::Cannot derive the workflow file from workflow_ref '${WORKFLOW_REF}'."
+          exit 1
         fi
 
         last=$(gh api -X GET "repos/${REPO}/actions/workflows/${WORKFLOW_FILE}/runs" \
