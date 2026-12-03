@@ -57,6 +57,7 @@ uses `@my-branch` and switch back to `@master` once the change is merged.
 | `get_fcm_access_token` | Generates an OAuth2 access token from a Firebase service account |
 | `publish_play_listing` | Publishes the Play Store listing (texts and graphics) to Google Play Console with publishListing |
 | `send_fcm_notification` | Sends a pre-built FCM message via the HTTP v1 API |
+| `send_fcm_to_targets` | Sends a data-only high-priority FCM message to each target (token, topic or condition) of a JSON list and summarizes the results |
 
 ### Library
 
