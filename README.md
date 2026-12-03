@@ -53,6 +53,7 @@ uses `@my-branch` and switch back to `@master` once the change is merged.
 | `deploy_firebase` | Deploys a build to Firebase App Distribution |
 | `deploy_playstore` | Publishes a previously assembled AAB to Google Play Console |
 | `detect_code_changes` | Classifies changed files as code / non-code so heavy jobs can be skipped |
+| `fcm_timezone_targets` | Resolves the FCM topic targets (per UTC offset, grouped in conditions) whose local hour is inside a window, or a forced offset, and reports them as a JSON array |
 | `get_fcm_access_token` | Generates an OAuth2 access token from a Firebase service account |
 | `publish_play_listing` | Publishes the Play Store listing (texts and graphics) to Google Play Console with publishListing |
 | `send_fcm_notification` | Sends a pre-built FCM message via the HTTP v1 API |
