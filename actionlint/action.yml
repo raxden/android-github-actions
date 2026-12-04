@@ -50,7 +50,7 @@ runs:
 
         status=0
         "${dir}/actionlint" \
-          -format '{{range $err := .}}::error file={{$err.Filepath}},line={{$err.Line}},col={{$err.Column}}::{{$err.Message}}{{"\n"}}{{end}}' \
+          -format '{{range $err := .}}::error file={{$err.Filepath}},line={{$err.Line}},col={{$err.Column}}::{{$err.Message}}\n{{end}}' \
           "${extra[@]}" "${files[@]}" || status=$?
 
         if [[ "$status" -eq 0 ]]; then
