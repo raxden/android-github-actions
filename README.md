@@ -30,6 +30,7 @@ uses `@my-branch` and switch back to `@master` once the change is merged.
 
 | Action | Description |
 |---|---|
+| `actionlint` | Lints workflows with a pinned, SHA-256-verified actionlint release (no Gradle), emitting GitHub error annotations |
 | `assemble` | Assemble artifacts and optionally upload outputs to GitHub |
 | `checkstyle` | Runs Detekt and uploads the reports as an artifact |
 | `clean_gradle_caches` | Deletes superseded Gradle entries of the Actions cache on a ref (dry run by default, safety guard on the newest warm-cache entry) |
