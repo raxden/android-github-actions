@@ -1,0 +1,61 @@
+name: Actionlint
+description: >-
+  Lints GitHub Actions workflows with a pinned actionlint release (linux amd64), no Gradle.
+  The tarball is verified against a SHA-256 hard-coded below before it is extracted or run.
+  Bump procedure: pick the new tag from https://github.com/rhysd/actionlint/releases, copy the
+  linux_amd64 line from its actionlint_<version>_checksums.txt asset, and update both
+  ACTIONLINT_VERSION and ACTIONLINT_SHA256 together. shellcheck (preinstalled on ubuntu-latest)
+  is used automatically by actionlint.
+
+inputs:
+  files:
+    description: 'Space-separated workflow files to lint. Empty = actionlint default discovery of .github/workflows'
+    required: false
+    default: ''
+  args:
+    description: 'Extra arguments passed to actionlint (space-separated)'
+    required: false
+    default: ''
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run actionlint
+      shell: bash
+      env:
+        # Bump both together. Checksum source:
+        # https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_checksums.txt
+        ACTIONLINT_VERSION: "1.7.12"
+        ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+        INPUT_FILES: ${{ inputs.files }}
+        INPUT_ARGS: ${{ inputs.args }}
+      run: |
+        set -euo pipefail
+
+        archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+        url="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${archive}"
+        dir="$(mktemp -d "${RUNNER_TEMP}/actionlint.XXXXXX")"
+
+        curl -fsSL --retry 3 -o "${dir}/${archive}" "$url"
+        actual="$(sha256sum "${dir}/${archive}" | cut -d' ' -f1)"
+        if [[ "$actual" != "$ACTIONLINT_SHA256" ]]; then
+          echo "::error::actionlint checksum mismatch (expected ${ACTIONLINT_SHA256}, got ${actual})"
+          exit 1
+        fi
+        tar -xzf "${dir}/${archive}" -C "$dir" actionlint
+
+        # Intentional word splitting: inputs are space-separated lists.
+        read -r -a files <<< "$INPUT_FILES"
+        read -r -a extra <<< "$INPUT_ARGS"
+
+        status=0
+        "${dir}/actionlint" \
+          -format '{{range $err := .}}::error file={{$err.Filepath}},line={{$err.Line}},col={{$err.Column}}::{{$err.Message}}{{"\n"}}{{end}}' \
+          "${extra[@]}" "${files[@]}" || status=$?
+
+        if [[ "$status" -eq 0 ]]; then
+          echo "actionlint v${ACTIONLINT_VERSION}: passed" >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "actionlint v${ACTIONLINT_VERSION}: failed (exit ${status})" >> "$GITHUB_STEP_SUMMARY"
+        fi
+        exit "$status"
