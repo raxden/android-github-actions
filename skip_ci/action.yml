@@ -1,0 +1,33 @@
+name: Skip CI (PR title)
+description: 'Reports whether the pull-request title carries one of GitHub''s skip tokens ([skip ci], [ci skip], [no ci], [skip actions], [actions skip], case-insensitive). GitHub only honours these in commit messages, so this lets a workflow react to the PR title. No network, no secrets.'
+
+outputs:
+  skip:
+    description: "'true' when the PR title contains a skip token, 'false' otherwise (also for non-pull_request events)"
+    value: ${{ steps.check.outputs.skip }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Check PR title for skip tokens
+      id: check
+      shell: bash
+      env:
+        # Untrusted input: only ever reached through this env var, never inlined in the script.
+        PR_TITLE: ${{ github.event.pull_request.title }}
+      run: |
+        set -euo pipefail
+
+        skip="false"
+        if [[ "$GITHUB_EVENT_NAME" == "pull_request" || "$GITHUB_EVENT_NAME" == "pull_request_target" ]]; then
+          title="$(printf '%s' "$PR_TITLE" | tr '[:upper:]' '[:lower:]')"
+          for token in '[skip ci]' '[ci skip]' '[no ci]' '[skip actions]' '[actions skip]'; do
+            if [[ "$title" == *"$token"* ]]; then
+              skip="true"
+              break
+            fi
+          done
+        fi
+
+        echo "Skip token in PR title: $skip"
+        echo "skip=$skip" >> "$GITHUB_OUTPUT"
