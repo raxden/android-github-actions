@@ -11,14 +11,19 @@ def parse_ts(value):
         raise ValueError("unexpected timestamp: %r" % value)
     return datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
 
-def family(key):
-    """Gradle cache family: key without the bracketed hash and the trailing hex hash/sha."""
+def family(key, extra_prefixes=()):
+    """Cache family: for gradle- keys the key without the bracketed hash and the
+    trailing hex hash/sha; for keys starting with an extra prefix, that prefix."""
     if not key.startswith("gradle-"):
+        for prefix in extra_prefixes:
+            if key.startswith(prefix):
+                return prefix
         return None
     fam = re.sub(r"\[[0-9a-f]+\]", "[]", key)
     return re.sub(r"-[0-9a-f]{32,}$", "", fam)
 
-def main(listing, cutoff_raw, out_plan, ref):
+def main(listing, cutoff_raw, out_plan, ref, extra_raw=""):
+    extra_prefixes = tuple(p.strip() for p in extra_raw.split(",") if p.strip())
     with open(listing) as fh:
         entries = json.load(fh)
     if not isinstance(entries, list):
@@ -31,14 +36,14 @@ def main(listing, cutoff_raw, out_plan, ref):
     for e in entries:
         if e["ref"] != ref:
             continue
-        fam = family(e["key"])
+        fam = family(e["key"], extra_prefixes)
         if fam is None:
             continue
         rows.append({"id": int(e["id"]), "key": e["key"], "size": int(e["sizeInBytes"]),
                      "ts": parse_ts(e["createdAt"]), "fam": fam})
 
     print("Cutoff (entries must be older): %s" % cutoff.strftime("%Y-%m-%dT%H:%M:%SZ"))
-    print("Gradle entries on %s: %d" % (ref, len(rows)))
+    print("Gradle and extra-prefix entries on %s: %d" % (ref, len(rows)))
 
     homes = [r for r in rows if r["fam"].startswith("gradle-home-v1|") and "warm-cache[" in r["fam"]]
     newest_home = max(homes, key=lambda r: r["ts"], default=None)
@@ -68,4 +73,4 @@ def main(listing, cutoff_raw, out_plan, ref):
     print("Planned deletions: %d" % len(plan))
 
 if __name__ == "__main__":
-    main(*sys.argv[1:5])
+    main(*sys.argv[1:6])

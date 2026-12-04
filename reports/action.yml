@@ -12,6 +12,11 @@ inputs:
     required: false
     default: 'Debug'
 
+  download:
+    description: "Download the unit-tests artifact ('true'). Set to 'false' when unit_tests ran in the same job: the outputs are then looked up in the workspace (test-results TEST-*.xml or coverage .exec files)"
+    required: false
+    default: 'true'
+
   token:
     description: 'Codecov upload token for the target repository. When empty the Codecov upload is skipped with a warning'
     required: false
@@ -31,26 +36,56 @@ runs:
     # real test failures already fail the Unit Tests job (reports needs it).
     - name: Download unit test outputs
       id: download
+      if: inputs.download != 'false'
       continue-on-error: true
       uses: actions/download-artifact@v8
       with:
         name: unit-tests-${{ inputs.build-type }}-${{ inputs.id }}
 
-    - name: Skip reports (no unit test outputs)
-      if: steps.download.outcome != 'success'
+    # Single source of truth for "outputs exist": the downloaded artifact, or
+    # (download: false) files already in the workspace with the same globs
+    # unit_tests uploads.
+    - name: Detect unit test outputs
+      id: outputs
       shell: bash
-      run: |
-        echo "::notice title=Reports skipped::Artifact unit-tests-${{ inputs.build-type }}-${{ inputs.id }} not found: no unit tests or coverage were produced, nothing to report."
-
-    - name: Generate JaCoCo reports
-      if: steps.download.outcome == 'success'
-      shell: bash
+      env:
+        DOWNLOAD: ${{ inputs.download }}
+        DOWNLOAD_OUTCOME: ${{ steps.download.outcome }}
       run: |
         set -euo pipefail
-        ./gradlew coverageReport -PbuildType=${{ inputs.build-type }} --stacktrace
+        found=false
+        if [[ "$DOWNLOAD" != "false" ]]; then
+          if [[ "$DOWNLOAD_OUTCOME" == "success" ]]; then found=true; fi
+        elif [[ -n "$(find . \( -path '*/build/test-results/*' -name 'TEST-*.xml' -o -path '*/build/outputs/unit_test_code_coverage/*' -name '*.exec' \) -type f -print -quit)" ]]; then
+          found=true
+        fi
+        echo "found=${found}" >> "$GITHUB_OUTPUT"
+
+    - name: Skip reports (no unit test outputs)
+      if: steps.outputs.outputs.found != 'true'
+      shell: bash
+      env:
+        DOWNLOAD: ${{ inputs.download }}
+        BUILD_TYPE: ${{ inputs.build-type }}
+        RUN_ID: ${{ inputs.id }}
+      run: |
+        if [[ "$DOWNLOAD" == "false" ]]; then
+          echo "::notice title=Reports skipped::No unit test results or coverage files found in the workspace: no unit tests or coverage were produced, nothing to report."
+        else
+          echo "::notice title=Reports skipped::Artifact unit-tests-${BUILD_TYPE}-${RUN_ID} not found: no unit tests or coverage were produced, nothing to report."
+        fi
+
+    - name: Generate JaCoCo reports
+      if: steps.outputs.outputs.found == 'true'
+      shell: bash
+      env:
+        BUILD_TYPE: ${{ inputs.build-type }}
+      run: |
+        set -euo pipefail
+        ./gradlew coverageReport "-PbuildType=${BUILD_TYPE}" --stacktrace
 
     - name: Upload JaCoCo reports
-      if: steps.download.outcome == 'success'
+      if: steps.outputs.outputs.found == 'true'
       uses: actions/upload-artifact@v6
       with:
         name: reports-jacoco-${{ inputs.id }}
@@ -62,13 +97,13 @@ runs:
         retention-days: ${{ inputs.retention-days }}
 
     - name: Codecov token missing
-      if: steps.download.outcome == 'success' && inputs.token == ''
+      if: steps.outputs.outputs.found == 'true' && inputs.token == ''
       shell: bash
       run: |
         echo "::warning title=Codecov upload skipped::No Codecov token provided. Add the CODECOV_TOKEN repository secret to enable uploads (protected branches reject tokenless uploads)."
 
     - name: Upload to Codecov
-      if: steps.download.outcome == 'success' && inputs.token != ''
+      if: steps.outputs.outputs.found == 'true' && inputs.token != ''
       uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
       with:
         token: ${{ inputs.token }}
