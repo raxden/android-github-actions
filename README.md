@@ -41,6 +41,7 @@ uses `@my-branch` and switch back to `@master` once the change is merged.
 | `prune_build_outputs` | Deletes the module `build` directories to free disk space before the Gradle cache is saved, keeping the included-build output path |
 | `reports` | Generates JaCoCo coverage reports and sends them to Codecov |
 | `setup` | Installs the JDK and configures Gradle with optional dependency caching |
+| `skip_ci` | Reports whether the PR title carries a skip token (`[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]`), which GitHub only honours in commit messages |
 | `unit_tests` | Runs unit tests via Gradle and optionally uploads reports and coverage outputs |
 | `write-gradle-secrets` | Writes explicitly provided KEY=VALUE pairs to a Gradle properties file |
 
