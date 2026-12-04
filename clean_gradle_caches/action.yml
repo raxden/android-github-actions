@@ -2,6 +2,7 @@ name: Clean Gradle caches
 description: >-
   Deletes superseded Gradle entries of the repository Actions cache on a ref
   (dry run by default). Keeps the newest entry of each Gradle cache family and
+  of each extra prefix (robolectric / build-logic caches written by `setup`) and
   aborts without deleting anything if the newest gradle-home warm-cache entry
   is missing or too small. The calling job needs `actions: write` permission;
   no checkout is needed (gh uses the API).
@@ -15,6 +16,10 @@ inputs:
     description: "ISO-8601 UTC instant; only entries created before it are candidates (empty = now)"
     required: false
     default: ''
+  extra-prefixes:
+    description: "Comma-separated key prefixes of other caches written by setup; within each prefix only the newest entry on the ref is kept (empty = only Gradle entries)"
+    required: false
+    default: 'robolectric-v1-,build-logic-v1-'
   ref:
     description: "Git ref whose caches are cleaned"
     required: false
@@ -48,6 +53,7 @@ runs:
         DRY_RUN: ${{ inputs.dry-run }}
         CUTOFF: ${{ inputs.cutoff }}
         CACHE_REF: ${{ inputs.ref }}
+        EXTRA_PREFIXES: ${{ inputs.extra-prefixes }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
         set -euo pipefail
@@ -58,7 +64,7 @@ runs:
         # Any failure up to here (listing, parsing, selection) aborts the job with nothing deleted.
         gh cache list --ref "$CACHE_REF" -L 1000 \
           --json id,key,ref,sizeInBytes,createdAt > "$work/caches.json"
-        python3 -I "$ACTION_PATH/select.py" "$work/caches.json" "$CUTOFF" "$work/plan.tsv" "$CACHE_REF" \
+        python3 -I "$ACTION_PATH/select.py" "$work/caches.json" "$CUTOFF" "$work/plan.tsv" "$CACHE_REF" "$EXTRA_PREFIXES" \
           | tee "$work/select.log"
 
         deleted=0

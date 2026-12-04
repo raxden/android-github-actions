@@ -32,6 +32,11 @@ inputs:
     required: false
     default: ""
 
+  download-artifact:
+    description: "Download the build artifact before deploying ('true'). Set to 'false' when the same job already assembled the build, so it is in the workspace"
+    required: false
+    default: 'true'
+
   service-credentials:
     description: 'Base64-encoded Firebase service account JSON used to authenticate with App Distribution'
     required: true
@@ -40,6 +45,7 @@ runs:
   using: "composite"
   steps:
     - name: Recover artifacts needed to deploy
+      if: inputs.download-artifact != 'false'
       uses: actions/download-artifact@v8
       with:
         name: build-${{ inputs.artifact-type }}-${{ inputs.build-type }}-${{ inputs.id }}
