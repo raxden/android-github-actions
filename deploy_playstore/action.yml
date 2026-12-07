@@ -79,11 +79,13 @@ runs:
 
     - name: Deploy in Google Play Console
       shell: bash
+      env:
+        GRADLE_ARGS: ${{ inputs.gradle-args }}
       run: |
         set -euo pipefail
         echo "::group::./gradlew publishBundle"
         # shellcheck disable=SC2086
-        ./gradlew publishBundle ${{ inputs.gradle-args }}
+        ./gradlew publishBundle $GRADLE_ARGS
         echo "::endgroup::"
 
     - name: Summary

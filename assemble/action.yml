@@ -102,22 +102,30 @@ runs:
     - name: Resolve task + outputs
       id: plan
       shell: bash
+      env:
+        ARTIFACT: ${{ steps.artifact_type.outputs.artifact }}
+        BUILD_TYPE: ${{ inputs.build-type }}
       run: |
         set -euo pipefail
 
-        artifact="${{ steps.artifact_type.outputs.artifact }}"
+        if [[ ! "$BUILD_TYPE" =~ ^[A-Za-z0-9]+$ ]]; then
+          echo "::error::Invalid build-type '$BUILD_TYPE' (expected letters and digits only)"
+          exit 1
+        fi
+
+        artifact="$ARTIFACT"
 
         case "$artifact" in
           AAB)
-            task="bundle${{ inputs.build-type }}"
+            task="bundle$BUILD_TYPE"
             paths=$'**/build/outputs/bundle/**/*.aab\n**/build/outputs/mapping/**/mapping.txt'
             ;;
           APK)
-            task="assemble${{ inputs.build-type }}"
+            task="assemble$BUILD_TYPE"
             paths=$'**/build/outputs/apk/**/*.apk\n**/build/outputs/mapping/**/mapping.txt'
             ;;
           AAR)
-            task="assemble${{ inputs.build-type }}"
+            task="assemble$BUILD_TYPE"
             paths=$'**/build/outputs/aar/**/*.aar\n**/build/outputs/mapping/**/mapping.txt'
             ;;
         esac
@@ -131,11 +139,14 @@ runs:
 
     - name: Assemble
       shell: bash
+      env:
+        TASK: ${{ steps.plan.outputs.task }}
+        GRADLE_ARGS: ${{ inputs.gradle-args }}
       run: |
         set -euo pipefail
-        echo "::group::./gradlew ${{ steps.plan.outputs.task }}"
+        echo "::group::./gradlew $TASK"
         # shellcheck disable=SC2086
-        ./gradlew "${{ steps.plan.outputs.task }}" --stacktrace ${{ inputs.gradle-args }}
+        ./gradlew "$TASK" --stacktrace $GRADLE_ARGS
         echo "::endgroup::"
 
     - name: Upload outputs

@@ -24,6 +24,7 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
         PR_EVENT_TITLE: ${{ github.event.pull_request.title }}
+        PR_EVENT_NUMBER: ${{ github.event.pull_request.number }}
         COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
       run: |
         set -euo pipefail
@@ -39,7 +40,7 @@ runs:
         # ------------------------------------------------------------
         if [[ "$GITHUB_EVENT_NAME" == "pull_request" || "$GITHUB_EVENT_NAME" == "pull_request_target" ]]; then
           title="${PR_EVENT_TITLE}"
-          number='${{ github.event.pull_request.number }}'
+          number="$PR_EVENT_NUMBER"
           source="pr_event"
         fi
 

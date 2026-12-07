@@ -14,28 +14,42 @@ runs:
 
     - name: Summary
       shell: bash
+      env:
+        REPOSITORY: ${{ github.repository }}
+        RUN_ID: ${{ github.run_id }}
+        ACTOR: ${{ github.actor }}
+        EVENT_NAME: ${{ github.event_name }}
+        EVENT_ACTION: ${{ github.event.action || '—' }}
+        REF_NAME: ${{ github.ref_name }}
+        BASE_REF: ${{ github.base_ref || '—' }}
+        HEAD_REF: ${{ github.head_ref || '—' }}
+        SHA: ${{ github.sha }}
+        RUN_NUMBER: ${{ github.run_number }}
+        RUN_ATTEMPT: ${{ github.run_attempt }}
+        OS_NAME: ${{ runner.os }}
+        ARCH_NAME: ${{ runner.arch }}
       run: |
         set -euo pipefail
 
-        RUN_URL="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-        REPO_URL="https://github.com/${{ github.repository }}"
-        ACTOR_URL="https://github.com/${{ github.actor }}"
+        RUN_URL="https://github.com/${REPOSITORY}/actions/runs/${RUN_ID}"
+        REPO_URL="https://github.com/${REPOSITORY}"
+        ACTOR_URL="https://github.com/${ACTOR}"
 
         {
           echo "## 🧭 Workflow"
           echo ""
           echo "| Item | Value |"
           echo "|---|---|"
-          echo "| Event | \`${{ github.event_name }}\` |"
-          echo "| Action | \`${{ github.event.action || '—' }}\` |"
-          echo "| Repository | [\`${{ github.repository }}\`](${REPO_URL}) |"
-          echo "| Ref | \`${{ github.ref_name }}\` |"
-          echo "| Base ref | \`${{ github.base_ref || '—' }}\` |"
-          echo "| Head ref | \`${{ github.head_ref || '—' }}\` |"
-          echo "| SHA | \`${{ github.sha }}\` |"
-          echo "| Run | [#${{ github.run_number }}](${RUN_URL}) (attempt \`${{ github.run_attempt }}\`) |"
-          echo "| Actor | [\`${{ github.actor }}\`](${ACTOR_URL}) |"
-          echo "| Runner | \`${{ runner.os }} / ${{ runner.arch }}\` |"
+          echo "| Event | \`${EVENT_NAME}\` |"
+          echo "| Action | \`${EVENT_ACTION}\` |"
+          echo "| Repository | [\`${REPOSITORY}\`](${REPO_URL}) |"
+          echo "| Ref | \`${REF_NAME}\` |"
+          echo "| Base ref | \`${BASE_REF}\` |"
+          echo "| Head ref | \`${HEAD_REF}\` |"
+          echo "| SHA | \`${SHA}\` |"
+          echo "| Run | [#${RUN_NUMBER}](${RUN_URL}) (attempt \`${RUN_ATTEMPT}\`) |"
+          echo "| Actor | [\`${ACTOR}\`](${ACTOR_URL}) |"
+          echo "| Runner | \`${OS_NAME} / ${ARCH_NAME}\` |"
           echo ""
         } >> "$GITHUB_STEP_SUMMARY"
 
@@ -44,16 +58,21 @@ runs:
       shell: bash
       env:
         PR_TITLE: ${{ github.event.pull_request.title }}
+        PR_URL: ${{ github.event.pull_request.html_url }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+        PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        PR_DRAFT: ${{ github.event.pull_request.draft }}
+        PR_MERGED: ${{ github.event.pull_request.merged }}
       run: |
         set -euo pipefail
-        PR_URL="${{ github.event.pull_request.html_url }}"
         {
           echo "### 🔀 Pull Request"
           echo ""
-          echo "- PR: [#${{ github.event.pull_request.number }}](${PR_URL})"
+          echo "- PR: [#${PR_NUMBER}](${PR_URL})"
           echo "- Title: ${PR_TITLE}"
-          echo "- Base: \`${{ github.event.pull_request.base.ref }}\` → Head: \`${{ github.event.pull_request.head.ref }}\`"
-          echo "- Draft: \`${{ github.event.pull_request.draft }}\`  Merged: \`${{ github.event.pull_request.merged }}\`"
+          echo "- Base: \`${PR_BASE_REF}\` → Head: \`${PR_HEAD_REF}\`"
+          echo "- Draft: \`${PR_DRAFT}\`  Merged: \`${PR_MERGED}\`"
           echo ""
         } >> "$GITHUB_STEP_SUMMARY"
 
@@ -62,10 +81,11 @@ runs:
       shell: bash
       env:
         COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        COMMIT: ${{ github.event.head_commit.id }}
+        REPOSITORY: ${{ github.repository }}
       run: |
         set -euo pipefail
-        COMMIT="${{ github.event.head_commit.id }}"
-        COMMIT_URL="https://github.com/${{ github.repository }}/commit/${COMMIT}"
+        COMMIT_URL="https://github.com/${REPOSITORY}/commit/${COMMIT}"
         {
           echo "### 📦 Push"
           echo ""
@@ -77,13 +97,15 @@ runs:
     - name: Dispatch inputs
       if: github.event_name == 'workflow_dispatch'
       shell: bash
+      env:
+        DISPATCH_INPUTS: ${{ toJson(github.event.inputs) }}
       run: |
         set -euo pipefail
         {
           echo "### 🧪 workflow_dispatch inputs"
           echo ""
           echo '```json'
-          echo '${{ toJson(github.event.inputs) }}'
+          echo "$DISPATCH_INPUTS"
           echo '```'
           echo ""
         } >> "$GITHUB_STEP_SUMMARY"

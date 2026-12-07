@@ -13,6 +13,8 @@ runs:
   steps:
     - name: Pull latest changes
       shell: bash
+      env:
+        BRANCH: ${{ inputs.branch }}
       run: |
         set -euo pipefail
-        git pull --rebase origin "${{ inputs.branch }}"
+        git pull --rebase origin "$BRANCH"
