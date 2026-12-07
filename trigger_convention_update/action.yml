@@ -26,12 +26,15 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.token }}
+        INPUT_REPOSITORY: ${{ inputs.repository }}
+        INPUT_EVENT_TYPE: ${{ inputs.event-type }}
+        INPUT_VERSION: ${{ inputs.version }}
       run: |
         set -euo pipefail
 
-        repo="raxden/${{ inputs.repository }}"
-        event_type="${{ inputs.event-type }}"
-        version="${{ inputs.version }}"
+        repo="raxden/${INPUT_REPOSITORY}"
+        event_type="${INPUT_EVENT_TYPE}"
+        version="${INPUT_VERSION}"
 
         gh api \
           --method POST \

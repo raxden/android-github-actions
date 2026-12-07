@@ -50,23 +50,31 @@ runs:
 
     - name: Git config + sync branch
       shell: bash
+      env:
+        GIT_USER_NAME: ${{ inputs.git-user-name }}
+        GIT_USER_EMAIL: ${{ inputs.git-user-email }}
+        GIT_BRANCH: ${{ inputs.git-branch }}
       run: |
         set -euo pipefail
-        git config user.name "${{ inputs.git-user-name }}"
-        git config user.email "${{ inputs.git-user-email }}"
-        git pull --rebase origin "${{ inputs.git-branch }}"
+        git config user.name "$GIT_USER_NAME"
+        git config user.email "$GIT_USER_EMAIL"
+        git pull --rebase origin "$GIT_BRANCH"
 
     - name: Bump modules and commit one by one
       id: bump_modules
       shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_MODULES: ${{ inputs.modules }}
+        INPUT_CREATE_TAG: ${{ inputs.git-create-tag }}
       run: |
         set -euo pipefail
 
-        case "${{ inputs.version }}" in
+        case "$INPUT_VERSION" in
           patch|minor|major) ;;
           *) echo "version must be patch|minor|major"; exit 1 ;;
         esac
-        task="increase$(tr 'a-z' 'A-Z' <<< "${{ inputs.version }}" | cut -c1)$(cut -c2- <<< "${{ inputs.version }}")Version"
+        task="increase$(tr 'a-z' 'A-Z' <<< "$INPUT_VERSION" | cut -c1)$(cut -c2- <<< "$INPUT_VERSION")Version"
 
         # Resolve the version file of a module exactly as the android-versioning
         # plugin does: `versioning { filePath = ... }` of the module build file, default
@@ -132,10 +140,10 @@ runs:
 
         rm -f "$RUNNER_TEMP/bump_tags.tsv"
         committed=false
-        bump_type="${{ inputs.version }}"
+        bump_type="$INPUT_VERSION"
         versions_json="[]"
         new_version=""
-        modules_json='${{ inputs.modules }}'
+        modules_json="$INPUT_MODULES"
 
         if [[ -z "$modules_json" || "$modules_json" == "[]" ]]; then
           echo "No modules received"
@@ -175,7 +183,7 @@ runs:
 
             # Tags are created in the push step, after the final rebase, so they
             # always point at the commit that actually lands on the branch.
-            if [[ "${{ inputs.git-create-tag }}" == "true" ]]; then
+            if [[ "$INPUT_CREATE_TAG" == "true" ]]; then
               if [[ ! "$version" =~ ^[0-9A-Za-z._-]+$ ]]; then
                 echo "::error::Unexpected version string for tag: $version"
                 exit 1

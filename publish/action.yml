@@ -51,10 +51,12 @@ runs:
   steps:
     - name: Build nmcpProjects
       shell: bash
+      env:
+        INPUT_MODULES: ${{ inputs.modules }}
       run: |
         set -euo pipefail
 
-        modules='${{ inputs.modules }}'
+        modules="$INPUT_MODULES"
 
         echo "$modules" | jq -e 'if type == "array" then . else error("modules must be a JSON array") end' > /dev/null
 
@@ -81,6 +83,11 @@ runs:
         SIGNING_KEY: ${{ inputs.signing-key }}
         SIGNING_KEY_ID: ${{ inputs.signing-key-id }}
         SIGNING_PASSWORD: ${{ inputs.signing-password }}
+        INPUT_MODULES: ${{ inputs.modules }}
+        INPUT_GRADLE_ARGS: ${{ inputs.gradle-args }}
+        INPUT_PUBLISHING_TYPE: ${{ inputs.publishing-type }}
+        INPUT_VALIDATION_TIMEOUT: ${{ inputs.validation-timeout-minutes }}
+        INPUT_PUBLISHING_TIMEOUT: ${{ inputs.publishing-timeout-minutes }}
       run: |
         set -euo pipefail
 
@@ -89,8 +96,8 @@ runs:
           exit 0
         fi
 
-        gradleArgs='${{ inputs.gradle-args }}'
-        publishingType="${{ inputs.publishing-type }}"
+        gradleArgs="$INPUT_GRADLE_ARGS"
+        publishingType="$INPUT_PUBLISHING_TYPE"
         log="$RUNNER_TEMP/publish-aggregation.log"
 
         # Gradle waits (NMCP) until the deployment is VALIDATED (USER_MANAGED) or
@@ -100,8 +107,8 @@ runs:
         ./gradlew publishAggregationToCentralPortal \
           -PnmcpProjects="$NMCP_PROJECTS" \
           -PpublishingType="$publishingType" \
-          -PvalidationTimeoutMinutes="${{ inputs.validation-timeout-minutes }}" \
-          -PpublishingTimeoutMinutes="${{ inputs.publishing-timeout-minutes }}" \
+          -PvalidationTimeoutMinutes="$INPUT_VALIDATION_TIMEOUT" \
+          -PpublishingTimeoutMinutes="$INPUT_PUBLISHING_TIMEOUT" \
           $gradleArgs 2>&1 | tee "$log"
         echo "::endgroup::"
 
@@ -129,7 +136,7 @@ runs:
           if [[ -n "$group" ]]; then coords="$group:$name"; fi
           rows="${rows}| \`$coords\` | \`${version:--}\` |"$'\n'
           notice="${notice}${notice:+, }$coords ${version}"
-        done < <(echo '${{ inputs.modules }}' | jq -r '.[]')
+        done < <(echo "$INPUT_MODULES" | jq -r '.[]')
 
         {
           if [[ "$finalState" == "PUBLISHED" ]]; then
