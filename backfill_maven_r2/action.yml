@@ -1,0 +1,118 @@
+name: Backfill Maven repo on Cloudflare R2
+description: Copies every artifact version of a group from a source Maven repo (default Maven Central) to the RaxdenStudios Maven repo on R2, verifying each file against the source .sha1 and never overwriting (If-None-Match). Idempotent; regenerates maven-metadata.xml for every artifact at the end
+
+inputs:
+  source-url:
+    description: 'Source Maven repo base URL (HTML directory listings are crawled)'
+    required: false
+    default: 'https://repo1.maven.org/maven2'
+
+  group-path:
+    description: 'Group directory to copy, with slashes'
+    required: false
+    default: 'com/raxdenstudios'
+
+  public-url:
+    description: 'Public base URL of the R2 repo (used by dry-run to detect what is already there)'
+    required: false
+    default: 'https://maven.raxdenstudios.com'
+
+  dry-run:
+    description: 'true: crawl and report what would be uploaded using the public URL. Needs no R2 credentials and uploads nothing'
+    required: false
+    default: 'false'
+
+  bucket:
+    description: 'R2 bucket name (CLOUDFLARE_R2_BUCKET variable). Required unless dry-run'
+    required: false
+    default: ''
+
+  account-id:
+    description: 'Cloudflare account id (CLOUDFLARE_R2_ACCOUNT_ID variable). Required unless dry-run'
+    required: false
+    default: ''
+
+  access-key-id:
+    description: 'R2 API token access key id (CLOUDFLARE_R2_ACCESS_KEY_ID secret). Required unless dry-run'
+    required: false
+    default: ''
+
+  secret-access-key:
+    description: 'R2 API token secret access key (CLOUDFLARE_R2_SECRET_ACCESS_KEY secret). Required unless dry-run'
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Check AWS CLI supports conditional writes
+      shell: bash
+      run: |
+        set -euo pipefail
+        "${{ github.action_path }}/../publish_maven_r2/scripts/check_aws_cli.sh"
+
+    - name: Copy artifacts
+      id: copy
+      shell: bash
+      env:
+        SOURCE_URL: ${{ inputs.source-url }}
+        GROUP_PATH: ${{ inputs.group-path }}
+        PUBLIC_URL: ${{ inputs.public-url }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        R2_BUCKET: ${{ inputs.bucket }}
+        ACCOUNT_ID: ${{ inputs.account-id }}
+        AWS_ACCESS_KEY_ID: ${{ inputs.access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.secret-access-key }}
+      run: |
+        set -euo pipefail
+
+        if [[ "$DRY_RUN" != "true" && "$DRY_RUN" != "false" ]]; then
+          echo "::error::dry-run must be 'true' or 'false'"
+          exit 1
+        fi
+        if [[ "$DRY_RUN" == "false" ]]; then
+          missing=""
+          [[ -n "$R2_BUCKET" ]] || missing="$missing bucket"
+          [[ -n "$ACCOUNT_ID" ]] || missing="$missing account-id"
+          [[ -n "$AWS_ACCESS_KEY_ID" ]] || missing="$missing access-key-id"
+          [[ -n "$AWS_SECRET_ACCESS_KEY" ]] || missing="$missing secret-access-key"
+          if [[ -n "$missing" ]]; then
+            echo "::error::Missing required inputs (only optional with dry-run):$missing"
+            exit 1
+          fi
+          if [[ ! "$ACCOUNT_ID" =~ ^[A-Za-z0-9]+$ ]]; then
+            echo "::error::account-id must be alphanumeric"
+            exit 1
+          fi
+          R2_ENDPOINT="https://${ACCOUNT_ID}.r2.cloudflarestorage.com"
+          export R2_ENDPOINT
+        fi
+        GROUP_PATH="${GROUP_PATH#/}"
+        export GROUP_PATH="${GROUP_PATH%/}"
+        export SUMMARY_FILE="$GITHUB_STEP_SUMMARY"
+        export ARTIFACTS_FILE="$RUNNER_TEMP/backfill-maven-r2-artifacts.txt"
+
+        "${{ github.action_path }}/scripts/backfill.sh"
+
+    - name: Regenerate maven-metadata.xml
+      if: inputs.dry-run != 'true'
+      shell: bash
+      env:
+        GROUP_PATH: ${{ inputs.group-path }}
+        R2_BUCKET: ${{ inputs.bucket }}
+        ACCOUNT_ID: ${{ inputs.account-id }}
+        AWS_ACCESS_KEY_ID: ${{ inputs.access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.secret-access-key }}
+      run: |
+        set -euo pipefail
+        R2_ENDPOINT="https://${ACCOUNT_ID}.r2.cloudflarestorage.com"
+        export R2_ENDPOINT
+        GROUP_PATH="${GROUP_PATH#/}"
+        export GROUP_PATH="${GROUP_PATH%/}"
+        mapfile -t artifacts < "$RUNNER_TEMP/backfill-maven-r2-artifacts.txt"
+        if [[ ${#artifacts[@]} -eq 0 ]]; then
+          echo "::error::No artifacts found at the source"
+          exit 1
+        fi
+        "${{ github.action_path }}/../publish_maven_r2/scripts/regenerate_metadata.sh" "${artifacts[@]}"
+        echo "::notice title=Maven R2 backfill::Metadata regenerated for ${#artifacts[@]} artifacts"
