@@ -53,7 +53,7 @@ uses `@my-branch` and switch back to `@master` once the change is merged.
 | `app_version` | Validates a MAJOR.MINOR.PATCH version and derives the Android versionCode |
 | `create_version_tag` | Creates the next MAJOR.MINOR.PATCH annotated tag (or reuses the one already on the commit) from the PR title (`[Major]` → major, `[Feature]` → minor, other → patch), retrying on concurrent pushes |
 | `deploy_firebase` | Deploys a build to Firebase App Distribution (`download-artifact: false` skips the artifact download when the job assembled the build itself) |
-| `deploy_playstore` | Publishes a previously assembled AAB to Google Play Console |
+| `deploy_playstore` | Publishes an assembled AAB to Google Play Console (`download-artifact: false` skips the artifact download when the job assembled the build itself) |
 | `detect_code_changes` | Classifies changed files as code / non-code so heavy jobs can be skipped |
 | `fcm_timezone_targets` | Resolves the FCM topic targets (per UTC offset, grouped in conditions) whose local hour is inside a window, or a forced offset, and reports them as a JSON array |
 | `get_fcm_access_token` | Generates an OAuth2 access token from a Firebase service account |
