@@ -27,22 +27,22 @@ inputs:
     default: 'false'
 
   bucket:
-    description: 'R2 bucket name (R2_BUCKET variable, e.g. raxdenstudios-maven). Required unless dry-run'
+    description: 'R2 bucket name (CLOUDFLARE_R2_BUCKET variable, e.g. raxdenstudios-maven). Required unless dry-run'
     required: false
     default: ''
 
   account-id:
-    description: 'Cloudflare account id (R2_ACCOUNT_ID variable) used in the S3 endpoint. Required unless dry-run'
+    description: 'Cloudflare account id (CLOUDFLARE_R2_ACCOUNT_ID variable) used in the S3 endpoint. Required unless dry-run'
     required: false
     default: ''
 
   access-key-id:
-    description: 'R2 API token access key id (R2_ACCESS_KEY_ID secret). Required unless dry-run'
+    description: 'R2 API token access key id (CLOUDFLARE_R2_ACCESS_KEY_ID secret). Required unless dry-run'
     required: false
     default: ''
 
   secret-access-key:
-    description: 'R2 API token secret access key (R2_SECRET_ACCESS_KEY secret). Required unless dry-run'
+    description: 'R2 API token secret access key (CLOUDFLARE_R2_SECRET_ACCESS_KEY secret). Required unless dry-run'
     required: false
     default: ''
 

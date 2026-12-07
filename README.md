@@ -86,10 +86,10 @@ The caller's workflow needs (names only):
 
 | Kind | Name | Passed as |
 |---|---|---|
-| secret | `R2_ACCESS_KEY_ID` | `access-key-id` |
-| secret | `R2_SECRET_ACCESS_KEY` | `secret-access-key` |
-| variable | `R2_ACCOUNT_ID` | `account-id` |
-| variable | `R2_BUCKET` | `bucket` |
+| secret | `CLOUDFLARE_R2_ACCESS_KEY_ID` | `access-key-id` |
+| secret | `CLOUDFLARE_R2_SECRET_ACCESS_KEY` | `secret-access-key` |
+| variable | `CLOUDFLARE_R2_ACCOUNT_ID` | `account-id` |
+| variable | `CLOUDFLARE_R2_BUCKET` | `bucket` |
 | secrets | `SIGNING_KEY`, `SIGNING_KEY_ID`, `SIGNING_PASSWORD` | `signing-key`, `signing-key-id`, `signing-password` (only exposed to the Gradle step) |
 
 Both actions require AWS CLI v2 with conditional writes
@@ -104,10 +104,10 @@ reuses the scripts of `publish_maven_r2`, so it must be consumed from this repo
 - uses: raxden/android-github-actions/publish_maven_r2@master
   with:
     modules: '[":platform:featureflag",":bom"]'
-    bucket: ${{ vars.R2_BUCKET }}
-    account-id: ${{ vars.R2_ACCOUNT_ID }}
-    access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-    secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+    bucket: ${{ vars.CLOUDFLARE_R2_BUCKET }}
+    account-id: ${{ vars.CLOUDFLARE_R2_ACCOUNT_ID }}
+    access-key-id: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID }}
+    secret-access-key: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
     signing-key: ${{ secrets.SIGNING_KEY }}
     signing-key-id: ${{ secrets.SIGNING_KEY_ID }}
     signing-password: ${{ secrets.SIGNING_PASSWORD }}
@@ -174,10 +174,10 @@ uploaded/skipped/failed.
 ```yaml
 - uses: raxden/android-github-actions/backfill_maven_r2@master
   with:
-    bucket: ${{ vars.R2_BUCKET }}
-    account-id: ${{ vars.R2_ACCOUNT_ID }}
-    access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-    secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+    bucket: ${{ vars.CLOUDFLARE_R2_BUCKET }}
+    account-id: ${{ vars.CLOUDFLARE_R2_ACCOUNT_ID }}
+    access-key-id: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID }}
+    secret-access-key: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
 ```
 
 | Input | Default | Description |
