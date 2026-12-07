@@ -9,11 +9,18 @@ description: >-
   output of `pr_info` follows different rules and is NOT used. The next
   version is the highest existing MAJOR.MINOR.PATCH tag (sort -V) bumped
   accordingly; when the push is rejected because a concurrent run took the
-  name, it fetches the tags again and retries (up to 5 attempts). It fails
-  when no base tag exists. The tag annotation is the title, with ` (#N)`
+  name, it fetches the tags again and retries (up to 5 attempts). Tags stay
+  monotonic with commit order: before every attempt the commit being tagged
+  must descend from the commit of the highest existing tag
+  (`git merge-base --is-ancestor`); when a newer commit is already tagged it
+  creates nothing, emits a `::warning::` and sets `skipped` to 'true' (the
+  `version` output stays empty, so callers must not deploy). When the highest
+  tag is not on the pushed branch (`GITHUB_REF_NAME`) it fails loudly instead of
+  skipping. It fails when no base tag exists. The tag annotation is the title, with ` (#N)`
   appended when `pr-number` is set and the title does not already contain
   `#N`. Runs in the checked-out repo, so the job needs `contents: write` (for
-  the push) and a checkout with `fetch-depth: 0` (full history and tags).
+  the push) and a checkout with `fetch-depth: 0` (full history and tags; the
+  ancestry check fails the step on a shallow clone).
   Tags pushed with GITHUB_TOKEN do not trigger other workflows.
 
 inputs:
@@ -50,6 +57,9 @@ outputs:
   bump:
     description: "Bump applied, major | minor | patch (empty when a tag was reused)"
     value: ${{ steps.tag.outputs.bump }}
+  skipped:
+    description: "'true' when no tag was created because a newer commit is already tagged (version is empty then), otherwise 'false'"
+    value: ${{ steps.tag.outputs.skipped }}
 
 runs:
   using: composite
@@ -88,24 +98,69 @@ runs:
 
         write_output() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
 
-        # Re-run of the same commit: reuse its tag instead of bumping again.
-        existing=$(git tag --points-at "$sha" | grep -E "$re" | sort -V | tail -n 1 || true)
-        if [[ -n "$existing" ]]; then
-          echo "Commit already tagged $existing: reusing it."
-          write_output version "$existing"
-          write_output reused true
-          write_output previous ""
-          write_output bump ""
-          echo "Reused tag \`$existing\`." >> "$GITHUB_STEP_SUMMARY"
-          exit 0
-        fi
+        # Tag already on this commit (re-run, or a concurrent run of the same commit): reuse it.
+        reuse_existing() {
+          local existing
+          existing=$(git tag --points-at "$sha" | grep -E "$re" | sort -V | tail -n 1 || true)
+          if [[ -n "$existing" ]]; then
+            echo "Commit already tagged $existing: reusing it."
+            write_output version "$existing"
+            write_output reused true
+            write_output previous ""
+            write_output bump ""
+            write_output skipped false
+            echo "Reused tag \`$existing\`." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+        }
+
+        reuse_existing
 
         for attempt in 1 2 3 4 5; do
           git fetch --force --tags origin
 
+          reuse_existing
+
           latest=$(git tag --list | grep -E "$re" | sort -V | tail -n 1 || true)
           if [[ -z "$latest" ]]; then
             echo "::error title=No base tag::No MAJOR.MINOR.PATCH tag exists; create the baseline tag first."
+            exit 1
+          fi
+
+          # Order guard: never give a higher version to an older commit. The commit of the highest
+          # tag must be an ancestor of the one being tagged; otherwise a newer commit is already
+          # tagged (its run won the race) and this commit is covered by that tag.
+          latest_commit=$(git rev-list -n 1 "$latest")
+          rc=0
+          git merge-base --is-ancestor "$latest_commit" "$sha" || rc=$?
+          if [[ "$rc" -eq 1 ]]; then
+            # Not a descendant: either a newer commit of the branch is already tagged (skip), or the
+            # highest tag sits on a commit outside the branch (hotfix/PR branch): skipping would then
+            # silently drop every later merge, so fail loudly instead.
+            if ! git fetch --quiet origin "refs/heads/${GITHUB_REF_NAME}"; then
+              echo "::error title=Branch fetch failed::Could not fetch refs/heads/${GITHUB_REF_NAME} to check where $latest lives."
+              exit 1
+            fi
+            tip=$(git rev-parse FETCH_HEAD)
+            on_branch=0
+            git merge-base --is-ancestor "$latest_commit" "$tip" || on_branch=$?
+            if [[ "$on_branch" -eq 1 ]]; then
+              echo "::error title=Highest tag off branch::Tag $latest (${latest_commit:0:7}) is not on ${GITHUB_REF_NAME}. Delete or move that tag; no tag is created meanwhile."
+              exit 1
+            elif [[ "$on_branch" -ne 0 ]]; then
+              echo "::error title=Ancestry check failed::git merge-base --is-ancestor exited $on_branch."
+              exit 1
+            fi
+            echo "::warning title=Tag skipped::${sha:0:7} is not a descendant of $latest (${latest_commit:0:7}): a newer commit is already tagged, so no tag is created to keep versions in commit order."
+            write_output version ""
+            write_output reused false
+            write_output previous "$latest"
+            write_output bump ""
+            write_output skipped true
+            echo "Skipped: \`${sha:0:7}\` is older than the commit of \`$latest\`; no tag created." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          elif [[ "$rc" -ne 0 ]]; then
+            echo "::error title=Ancestry check failed::git merge-base --is-ancestor exited $rc (shallow clone? the job needs fetch-depth: 0)."
             exit 1
           fi
 
@@ -125,6 +180,7 @@ runs:
             write_output reused false
             write_output previous "$latest"
             write_output bump "$BUMP"
+            write_output skipped false
             echo "Dry run: next tag would be \`$new\` (bump: $BUMP, previous \`$latest\`)." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -137,6 +193,7 @@ runs:
             write_output reused false
             write_output previous "$latest"
             write_output bump "$BUMP"
+            write_output skipped false
             echo "Created tag \`$new\` (bump: $BUMP, previous \`$latest\`) on \`${sha:0:7}\`." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
