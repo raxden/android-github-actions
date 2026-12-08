@@ -60,23 +60,7 @@ runs:
     - name: Free disk space
       if: inputs.free-disk-space == 'true'
       shell: bash
-      run: |
-        set -euo pipefail
-
-        echo "Before:"
-        df -h /
-
-        # Plain rm -rf (fast); /usr/local/lib/android (Android SDK) is intentionally kept.
-        sudo rm -rf \
-          /usr/share/dotnet \
-          /opt/ghc \
-          /usr/local/.ghcup \
-          /opt/hostedtoolcache/CodeQL \
-          /usr/local/share/boost \
-          /usr/local/share/powershell || true
-
-        echo "After:"
-        df -h /
+      run: bash "$GITHUB_ACTION_PATH/scripts/free_disk_space.sh"
 
     - name: Setup JDK
       uses: actions/setup-java@v5
@@ -140,38 +124,4 @@ runs:
         INPUT_GRADLE_CACHE: ${{ inputs.gradle-cache }}
         INPUT_GRADLE_CACHE_CLEANUP: ${{ inputs.gradle-cache-cleanup }}
         INPUT_GRADLE_CACHE_READ_ONLY: ${{ inputs.gradle-cache-read-only || 'default' }}
-      run: |
-        set -euo pipefail
-
-        {
-          echo "## ⚙️ Build Environment"
-          echo ""
-
-          echo "- JDK distribution: ${INPUT_DISTRIBUTION}"
-          echo "- Java version: ${INPUT_JAVA_VERSION}"
-          echo "- Gradle cache enabled: ${INPUT_GRADLE_CACHE}"
-          echo "- Gradle cache cleanup: ${INPUT_GRADLE_CACHE_CLEANUP}"
-          echo "- Gradle cache read-only: ${INPUT_GRADLE_CACHE_READ_ONLY}"
-          echo ""
-
-          echo "### Java"
-          echo '```'
-          java -version 2>&1
-          echo '```'
-
-          echo ""
-
-          echo "### Gradle"
-          echo '```'
-          ./gradlew --version || gradle --version || true
-          echo '```'
-
-          echo ""
-
-          echo "### Gradle user home"
-          echo '```'
-          echo "$HOME/.gradle"
-          du -sh "$HOME/.gradle" || true
-          echo '```'
-
-        } >> "$GITHUB_STEP_SUMMARY"
+      run: bash "$GITHUB_ACTION_PATH/scripts/environment_summary.sh"
