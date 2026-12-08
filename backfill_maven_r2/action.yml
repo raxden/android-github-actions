@@ -52,9 +52,7 @@ runs:
   steps:
     - name: Check AWS CLI supports conditional writes
       shell: bash
-      run: |
-        set -euo pipefail
-        "${{ github.action_path }}/../publish_maven_r2/scripts/check_aws_cli.sh"
+      run: bash "$GITHUB_ACTION_PATH/../publish_maven_r2/scripts/check_aws_cli.sh"
 
     - name: Copy artifacts
       id: copy
@@ -69,40 +67,7 @@ runs:
         ACCOUNT_ID: ${{ inputs.account-id }}
         AWS_ACCESS_KEY_ID: ${{ inputs.access-key-id }}
         AWS_SECRET_ACCESS_KEY: ${{ inputs.secret-access-key }}
-      run: |
-        set -euo pipefail
-
-        if [[ ! "$BACKFILL_JOBS" =~ ^[1-9][0-9]*$ ]]; then
-          echo "::error::jobs must be a positive integer"
-          exit 1
-        fi
-        if [[ "$DRY_RUN" != "true" && "$DRY_RUN" != "false" ]]; then
-          echo "::error::dry-run must be 'true' or 'false'"
-          exit 1
-        fi
-        if [[ "$DRY_RUN" == "false" ]]; then
-          missing=""
-          [[ -n "$R2_BUCKET" ]] || missing="$missing bucket"
-          [[ -n "$ACCOUNT_ID" ]] || missing="$missing account-id"
-          [[ -n "$AWS_ACCESS_KEY_ID" ]] || missing="$missing access-key-id"
-          [[ -n "$AWS_SECRET_ACCESS_KEY" ]] || missing="$missing secret-access-key"
-          if [[ -n "$missing" ]]; then
-            echo "::error::Missing required inputs (only optional with dry-run):$missing"
-            exit 1
-          fi
-          if [[ ! "$ACCOUNT_ID" =~ ^[A-Za-z0-9]+$ ]]; then
-            echo "::error::account-id must be alphanumeric"
-            exit 1
-          fi
-          R2_ENDPOINT="https://${ACCOUNT_ID}.r2.cloudflarestorage.com"
-          export R2_ENDPOINT
-        fi
-        GROUP_PATH="${GROUP_PATH#/}"
-        export GROUP_PATH="${GROUP_PATH%/}"
-        export SUMMARY_FILE="$GITHUB_STEP_SUMMARY"
-        export ARTIFACTS_FILE="$RUNNER_TEMP/backfill-maven-r2-artifacts.txt"
-
-        "${{ github.action_path }}/scripts/backfill.sh"
+      run: bash "$GITHUB_ACTION_PATH/scripts/copy.sh"
 
     - name: Regenerate maven-metadata.xml
       if: inputs.dry-run != 'true'
@@ -113,16 +78,4 @@ runs:
         ACCOUNT_ID: ${{ inputs.account-id }}
         AWS_ACCESS_KEY_ID: ${{ inputs.access-key-id }}
         AWS_SECRET_ACCESS_KEY: ${{ inputs.secret-access-key }}
-      run: |
-        set -euo pipefail
-        R2_ENDPOINT="https://${ACCOUNT_ID}.r2.cloudflarestorage.com"
-        export R2_ENDPOINT
-        GROUP_PATH="${GROUP_PATH#/}"
-        export GROUP_PATH="${GROUP_PATH%/}"
-        mapfile -t artifacts < "$RUNNER_TEMP/backfill-maven-r2-artifacts.txt"
-        if [[ ${#artifacts[@]} -eq 0 ]]; then
-          echo "::error::No artifacts found at the source"
-          exit 1
-        fi
-        "${{ github.action_path }}/../publish_maven_r2/scripts/regenerate_metadata.sh" "${artifacts[@]}"
-        echo "::notice title=Maven R2 backfill::Metadata regenerated for ${#artifacts[@]} artifacts"
+      run: bash "$GITHUB_ACTION_PATH/scripts/regenerate.sh"
