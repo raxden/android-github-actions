@@ -123,6 +123,11 @@ runs:
           exit 1
         fi
 
+        # Markdown files never count as a module change (docs-only diffs
+        # must behave like "no changes"). grep -v exits 1 when nothing is
+        # left, hence the || true.
+        files=$(printf '%s\n' "$files" | grep -v '\.md$' || true)
+
         if [[ -n "$files" ]]; then
           emit true "$files"
         else
