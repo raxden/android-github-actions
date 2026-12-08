@@ -28,30 +28,7 @@ runs:
         RUN_ATTEMPT: ${{ github.run_attempt }}
         OS_NAME: ${{ runner.os }}
         ARCH_NAME: ${{ runner.arch }}
-      run: |
-        set -euo pipefail
-
-        RUN_URL="https://github.com/${REPOSITORY}/actions/runs/${RUN_ID}"
-        REPO_URL="https://github.com/${REPOSITORY}"
-        ACTOR_URL="https://github.com/${ACTOR}"
-
-        {
-          echo "## 🧭 Workflow"
-          echo ""
-          echo "| Item | Value |"
-          echo "|---|---|"
-          echo "| Event | \`${EVENT_NAME}\` |"
-          echo "| Action | \`${EVENT_ACTION}\` |"
-          echo "| Repository | [\`${REPOSITORY}\`](${REPO_URL}) |"
-          echo "| Ref | \`${REF_NAME}\` |"
-          echo "| Base ref | \`${BASE_REF}\` |"
-          echo "| Head ref | \`${HEAD_REF}\` |"
-          echo "| SHA | \`${SHA}\` |"
-          echo "| Run | [#${RUN_NUMBER}](${RUN_URL}) (attempt \`${RUN_ATTEMPT}\`) |"
-          echo "| Actor | [\`${ACTOR}\`](${ACTOR_URL}) |"
-          echo "| Runner | \`${OS_NAME} / ${ARCH_NAME}\` |"
-          echo ""
-        } >> "$GITHUB_STEP_SUMMARY"
+      run: bash "$GITHUB_ACTION_PATH/scripts/summary.sh"
 
     - name: PR details
       if: github.event_name == 'pull_request' || github.event_name == 'pull_request_target'
@@ -64,17 +41,7 @@ runs:
         PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
         PR_DRAFT: ${{ github.event.pull_request.draft }}
         PR_MERGED: ${{ github.event.pull_request.merged }}
-      run: |
-        set -euo pipefail
-        {
-          echo "### 🔀 Pull Request"
-          echo ""
-          echo "- PR: [#${PR_NUMBER}](${PR_URL})"
-          echo "- Title: ${PR_TITLE}"
-          echo "- Base: \`${PR_BASE_REF}\` → Head: \`${PR_HEAD_REF}\`"
-          echo "- Draft: \`${PR_DRAFT}\`  Merged: \`${PR_MERGED}\`"
-          echo ""
-        } >> "$GITHUB_STEP_SUMMARY"
+      run: bash "$GITHUB_ACTION_PATH/scripts/pr_details.sh"
 
     - name: Push details
       if: github.event_name == 'push'
@@ -83,32 +50,14 @@ runs:
         COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         COMMIT: ${{ github.event.head_commit.id }}
         REPOSITORY: ${{ github.repository }}
-      run: |
-        set -euo pipefail
-        COMMIT_URL="https://github.com/${REPOSITORY}/commit/${COMMIT}"
-        {
-          echo "### 📦 Push"
-          echo ""
-          echo "- Head: [\`${COMMIT}\`](${COMMIT_URL})"
-          echo "- Message: ${COMMIT_MESSAGE}"
-          echo ""
-        } >> "$GITHUB_STEP_SUMMARY"
+      run: bash "$GITHUB_ACTION_PATH/scripts/push_details.sh"
 
     - name: Dispatch inputs
       if: github.event_name == 'workflow_dispatch'
       shell: bash
       env:
         DISPATCH_INPUTS: ${{ toJson(github.event.inputs) }}
-      run: |
-        set -euo pipefail
-        {
-          echo "### 🧪 workflow_dispatch inputs"
-          echo ""
-          echo '```json'
-          echo "$DISPATCH_INPUTS"
-          echo '```'
-          echo ""
-        } >> "$GITHUB_STEP_SUMMARY"
+      run: bash "$GITHUB_ACTION_PATH/scripts/dispatch_inputs.sh"
 
     - name: Close run context block
       if: always()
