@@ -22,6 +22,7 @@ None.
 ## Notes
 
 - On a pull request it compares the PR base with the head. Use `fetch-depth: 0`, or the step fails.
+- Ignores Markdown files (`.md`). A change with only `.md` files gives an empty array and `hasModules` is `false`.
 - Writes the result to the job summary.
 
 ## Example
