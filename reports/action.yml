@@ -51,15 +51,7 @@ runs:
       env:
         DOWNLOAD: ${{ inputs.download }}
         DOWNLOAD_OUTCOME: ${{ steps.download.outcome }}
-      run: |
-        set -euo pipefail
-        found=false
-        if [[ "$DOWNLOAD" != "false" ]]; then
-          if [[ "$DOWNLOAD_OUTCOME" == "success" ]]; then found=true; fi
-        elif [[ -n "$(find . \( -path '*/build/test-results/*' -name 'TEST-*.xml' -o -path '*/build/outputs/unit_test_code_coverage/*' -name '*.exec' \) -type f -print -quit)" ]]; then
-          found=true
-        fi
-        echo "found=${found}" >> "$GITHUB_OUTPUT"
+      run: bash "$GITHUB_ACTION_PATH/scripts/detect_outputs.sh"
 
     - name: Skip reports (no unit test outputs)
       if: steps.outputs.outputs.found != 'true'
@@ -68,12 +60,7 @@ runs:
         DOWNLOAD: ${{ inputs.download }}
         BUILD_TYPE: ${{ inputs.build-type }}
         RUN_ID: ${{ inputs.id }}
-      run: |
-        if [[ "$DOWNLOAD" == "false" ]]; then
-          echo "::notice title=Reports skipped::No unit test results or coverage files found in the workspace: no unit tests or coverage were produced, nothing to report."
-        else
-          echo "::notice title=Reports skipped::Artifact unit-tests-${BUILD_TYPE}-${RUN_ID} not found: no unit tests or coverage were produced, nothing to report."
-        fi
+      run: bash "$GITHUB_ACTION_PATH/scripts/skip_notice.sh"
 
     - name: Generate JaCoCo reports
       if: steps.outputs.outputs.found == 'true'

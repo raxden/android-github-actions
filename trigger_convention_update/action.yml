@@ -29,18 +29,4 @@ runs:
         INPUT_REPOSITORY: ${{ inputs.repository }}
         INPUT_EVENT_TYPE: ${{ inputs.event-type }}
         INPUT_VERSION: ${{ inputs.version }}
-      run: |
-        set -euo pipefail
-
-        repo="raxden/${INPUT_REPOSITORY}"
-        event_type="${INPUT_EVENT_TYPE}"
-        version="${INPUT_VERSION}"
-
-        gh api \
-          --method POST \
-          -H "Accept: application/vnd.github+json" \
-          "/repos/${repo}/dispatches" \
-          -f "event_type=${event_type}" \
-          -F "client_payload[version]=${version}"
-
-        echo ":rocket: Triggered $event_type on $repo with version $version" >> "$GITHUB_STEP_SUMMARY"
+      run: bash "$GITHUB_ACTION_PATH/scripts/dispatch.sh"

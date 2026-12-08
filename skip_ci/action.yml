@@ -15,19 +15,4 @@ runs:
       env:
         # Untrusted input: only ever reached through this env var, never inlined in the script.
         PR_TITLE: ${{ github.event.pull_request.title }}
-      run: |
-        set -euo pipefail
-
-        skip="false"
-        if [[ "$GITHUB_EVENT_NAME" == "pull_request" || "$GITHUB_EVENT_NAME" == "pull_request_target" ]]; then
-          title="$(printf '%s' "$PR_TITLE" | tr '[:upper:]' '[:lower:]')"
-          for token in '[skip ci]' '[ci skip]' '[no ci]' '[skip actions]' '[actions skip]'; do
-            if [[ "$title" == *"$token"* ]]; then
-              skip="true"
-              break
-            fi
-          done
-        fi
-
-        echo "Skip token in PR title: $skip"
-        echo "skip=$skip" >> "$GITHUB_OUTPUT"
+      run: bash "$GITHUB_ACTION_PATH/scripts/check.sh"

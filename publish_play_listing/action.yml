@@ -23,23 +23,13 @@ runs:
       shell: bash
       env:
         SERVICE_CREDENTIALS: ${{ inputs.service-credentials }}
-      run: |
-        set -euo pipefail
-        umask 077
-        mkdir -p ./config
-        printf '%s' "$SERVICE_CREDENTIALS" | base64 -d > ./config/service_play_credentials.json
-        chmod 600 ./config/service_play_credentials.json
+      run: bash "$GITHUB_ACTION_PATH/scripts/decode_credentials.sh"
 
     - name: Publish listing
       shell: bash
       env:
         GRADLE_ARGS: ${{ inputs.gradle-args }}
-      run: |
-        set -euo pipefail
-        read -r -a args <<< "$GRADLE_ARGS"
-        echo "::group::./gradlew publishListing"
-        ./gradlew publishListing "${args[@]}"
-        echo "::endgroup::"
+      run: bash "$GITHUB_ACTION_PATH/scripts/publish.sh"
 
     - name: Remove service credentials
       if: always()

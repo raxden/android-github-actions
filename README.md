@@ -70,4 +70,8 @@ steps:
 - [Conventions](docs/conventions.md): security and maintenance rules.
 - [`publish_maven_r2`](publish_maven_r2/README.md): includes the Maven repo on Cloudflare R2.
 
-To change an action, edit `<name>/action.yml` and its `README.md` in the same PR.
+To change an action, edit `<name>/action.yml`, its scripts and its `README.md` in the same PR.
+
+## How an action is built
+
+An `action.yml` has only the wiring. The logic lives in `<name>/scripts/` (`.sh` or `.py` files), and each step runs one script, for example `run: bash "$GITHUB_ACTION_PATH/scripts/compute.sh"`. Inputs reach the script only through `env:`. See the [conventions](docs/conventions.md#keep-actionyml-thin-logic-lives-in-scripts) for the rules and how to test a script on your machine.

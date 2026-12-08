@@ -19,11 +19,50 @@ Never write `${{ ... }}` inside a `run:` script. Put the value in `env:` and rea
   run: echo "$TITLE"
 ```
 
-This stops script injection from untrusted text, such as PR titles and commit messages. Inputs that need this rule say so in their page (for example `title` and `message`).
+The script then reads the shell variable. This stops script injection from untrusted text, such as PR titles and commit messages. Inputs that need this rule say so in their page (for example `title` and `message`).
+
+## Keep `action.yml` thin: logic lives in scripts
+
+An `action.yml` holds only the wiring: `inputs`, `outputs`, and steps with `uses:`, `if:`, `env:` and a one-line `run:`. Any logic longer than about 3 shell lines goes into a script next to the action:
+
+```text
+<action>/
+  action.yml
+  README.md
+  scripts/
+    <verb>.sh     # shell logic
+    <name>.py     # embedded Python programs
+```
+
+The step calls the script and passes every input through `env:`:
+
+```yaml
+- shell: bash
+  env:
+    INPUT_VERSION: ${{ inputs.version }}
+  run: bash "$GITHUB_ACTION_PATH/scripts/compute.sh"
+```
+
+Rules for the scripts:
+
+- Shell scripts start with `#!/usr/bin/env bash` and `set -euo pipefail`. A header comment lists the env vars they read.
+- They check that their env vars are set, and write outputs to `"$GITHUB_OUTPUT"` and summaries to `"$GITHUB_STEP_SUMMARY"`.
+- Python scripts run with `python3 -I` and use only the standard library. The exception is `get_fcm_access_token`: it installs packages in the user site, so it runs `python3` without `-I`.
+- A script that needs a sibling script finds it with `here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"`.
+- Keep one-liners inline, for example `echo "x=y" >> "$GITHUB_OUTPUT"`.
+- Moving logic into a script must not change behaviour: same inputs, outputs, exit codes and log text.
+
+Test a script on your machine with fake inputs and a temporary output file:
+
+```bash
+INPUT_VERSION=1.2.3 GITHUB_OUTPUT=/tmp/out bash app_version/scripts/compute.sh
+```
+
+Run `shellcheck <action>/scripts/*.sh` and `python3 -m py_compile <action>/scripts/*.py` before you open a PR.
 
 ## Use `set -euo pipefail`
 
-Shell steps start with `set -euo pipefail`, so an error stops the step.
+Shell scripts start with `set -euo pipefail`, so an error stops the step. Short inline steps follow the same rule.
 
 ## Check workflows with actionlint
 

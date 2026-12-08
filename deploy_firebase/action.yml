@@ -54,29 +54,14 @@ runs:
       shell: bash
       env:
         SERVICE_CREDENTIALS: ${{ inputs.service-credentials }}
-      run: |
-        set -euo pipefail
-        umask 077
-        mkdir -p ./config
-        printf '%s' "$SERVICE_CREDENTIALS" | base64 -d > ./config/service_firebase_credentials.json
-        chmod 600 ./config/service_firebase_credentials.json
+      run: bash "$GITHUB_ACTION_PATH/scripts/decode_credentials.sh"
 
     - name: Deploy in Firebase App Distribution
       shell: bash
       env:
         BUILD_TYPE: ${{ inputs.build-type }}
         GRADLE_ARGS: ${{ inputs.gradle-args }}
-      run: |
-        set -euo pipefail
-        if [[ ! "$BUILD_TYPE" =~ ^[A-Za-z0-9]+$ ]]; then
-          echo "::error::Invalid build-type '$BUILD_TYPE' (expected letters and digits only)"
-          exit 1
-        fi
-        task=":app:appDistributionUpload$BUILD_TYPE"
-        echo "::group::./gradlew $task"
-        # shellcheck disable=SC2086
-        ./gradlew "$task" $GRADLE_ARGS
-        echo "::endgroup::"
+      run: bash "$GITHUB_ACTION_PATH/scripts/deploy.sh"
 
     - name: Summary
       shell: bash
@@ -85,23 +70,4 @@ runs:
         VERSION_CODE: ${{ inputs.version-code }}
         BUILD_TYPE: ${{ inputs.build-type }}
         ARTIFACT_TYPE: ${{ inputs.artifact-type }}
-      run: |
-        set -euo pipefail
-
-        version=""
-        if [[ -n "$VERSION_NAME" ]]; then version="$VERSION_NAME"; fi
-        if [[ -n "$VERSION_CODE" ]]; then version="$version ($VERSION_CODE)"; fi
-        version="${version# }"
-
-        {
-          echo "## 🚀 Firebase App Distribution"
-          echo ""
-          if [[ -n "$version" ]]; then
-            echo "✅ Distributed **$version** (\`$BUILD_TYPE\`, $ARTIFACT_TYPE)"
-          else
-            echo "✅ Distributed \`$BUILD_TYPE\` ($ARTIFACT_TYPE)"
-          fi
-          echo ""
-        } >> "$GITHUB_STEP_SUMMARY"
-
-        echo "::notice title=Firebase::Distributed ${version:-$BUILD_TYPE}"
+      run: bash "$GITHUB_ACTION_PATH/scripts/summary.sh"

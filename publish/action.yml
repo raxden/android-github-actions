@@ -53,27 +53,7 @@ runs:
       shell: bash
       env:
         INPUT_MODULES: ${{ inputs.modules }}
-      run: |
-        set -euo pipefail
-
-        modules="$INPUT_MODULES"
-
-        echo "$modules" | jq -e 'if type == "array" then . else error("modules must be a JSON array") end' > /dev/null
-
-        count=$(echo "$modules" | jq 'length')
-
-        if [[ "$count" -eq 0 ]]; then
-          echo "Nothing to publish"
-          echo "NMCP_PROJECTS=" >> "$GITHUB_ENV"
-          exit 0
-        fi
-
-        nmcpProjects=$(echo "$modules" | jq -r 'join(",")')
-
-        echo "NMCP_PROJECTS=$nmcpProjects" >> "$GITHUB_ENV"
-
-        echo "Modules JSON: $modules"
-        echo "Gradle modules: $nmcpProjects"
+      run: bash "$GITHUB_ACTION_PATH/scripts/build_projects.sh"
 
     - name: Publish aggregation
       shell: bash
@@ -88,76 +68,4 @@ runs:
         INPUT_PUBLISHING_TYPE: ${{ inputs.publishing-type }}
         INPUT_VALIDATION_TIMEOUT: ${{ inputs.validation-timeout-minutes }}
         INPUT_PUBLISHING_TIMEOUT: ${{ inputs.publishing-timeout-minutes }}
-      run: |
-        set -euo pipefail
-
-        if [[ -z "${NMCP_PROJECTS:-}" ]]; then
-          echo "Nothing to publish"
-          exit 0
-        fi
-
-        gradleArgs="$INPUT_GRADLE_ARGS"
-        publishingType="$INPUT_PUBLISHING_TYPE"
-        log="$RUNNER_TEMP/publish-aggregation.log"
-
-        # Gradle waits (NMCP) until the deployment is VALIDATED (USER_MANAGED) or
-        # PUBLISHED (AUTOMATIC). It fails on FAILED or timeout; pipefail propagates it.
-        echo "::group::./gradlew publishAggregationToCentralPortal"
-        # shellcheck disable=SC2086
-        ./gradlew publishAggregationToCentralPortal \
-          -PnmcpProjects="$NMCP_PROJECTS" \
-          -PpublishingType="$publishingType" \
-          -PvalidationTimeoutMinutes="$INPUT_VALIDATION_TIMEOUT" \
-          -PpublishingTimeoutMinutes="$INPUT_PUBLISHING_TIMEOUT" \
-          $gradleArgs 2>&1 | tee "$log"
-        echo "::endgroup::"
-
-        deploymentId=$(sed -n "s/.*deployment bundle '\([^']*\)' uploaded.*/\1/p" "$log" | tail -n 1)
-
-        if [[ "$publishingType" == "AUTOMATIC" ]]; then
-          finalState="PUBLISHED"
-          if ! grep -q "Nmcp: deployment is published" "$log"; then
-            echo "::error::Deployment ${deploymentId:-unknown} did not report PUBLISHED"
-            exit 1
-          fi
-        else
-          finalState="VALIDATED"
-        fi
-
-        # Best-effort coordinates (group:module) and version per published module
-        rows=""
-        notice=""
-        while IFS= read -r module; do
-          [[ -z "$module" ]] && continue
-          version=$(./gradlew -q "$module:getVersion" --no-configuration-cache 2>/dev/null | tail -n 1 || true)
-          group=$(./gradlew -q "$module:properties" --no-configuration-cache 2>/dev/null | sed -n 's/^group: //p' | head -n 1 || true)
-          name="${module##*:}"
-          coords="$module"
-          if [[ -n "$group" ]]; then coords="$group:$name"; fi
-          rows="${rows}| \`$coords\` | \`${version:--}\` |"$'\n'
-          notice="${notice}${notice:+, }$coords ${version}"
-        done < <(echo "$INPUT_MODULES" | jq -r '.[]')
-
-        {
-          if [[ "$finalState" == "PUBLISHED" ]]; then
-            echo "## 🚀 Published to Maven Central"
-          else
-            echo "## ✅ Deployment validated (USER_MANAGED): release it manually from the Central Portal"
-          fi
-          echo ""
-          echo "- Deployment id: \`${deploymentId:-unknown}\`"
-          echo "- Final state: \`$finalState\`"
-          echo "- Publishing type: \`$publishingType\`"
-          echo ""
-          echo "| Module | Version |"
-          echo "|---|---|"
-          printf '%s' "$rows"
-          echo ""
-          echo "<details><summary>Publish details</summary>"
-          echo ""
-          echo "- Gradle modules: \`$NMCP_PROJECTS\`"
-          echo "</details>"
-          echo ""
-        } >> "$GITHUB_STEP_SUMMARY"
-
-        echo "::notice title=Maven publish::$finalState $notice ($publishingType, deployment ${deploymentId:-unknown})"
+      run: bash "$GITHUB_ACTION_PATH/scripts/publish_aggregation.sh"
