@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
-# Copies every <group>/<artifact>/<version>/ from a Maven repo (HTML directory listings) to R2.
+# Copies every <group>/<artifact>/<version>/ from a Maven repo (HTML directory listings) to R2, in parallel.
 #
 # Env: SOURCE_URL, GROUP_PATH, PUBLIC_URL, DRY_RUN, R2_BUCKET, R2_ENDPOINT, AWS_* credentials,
+#      BACKFILL_JOBS (parallel versions, default 16),
 #      SUMMARY_FILE (optional: markdown summary is appended there),
 #      ARTIFACTS_FILE (optional: list of artifacts copied is written there).
-# Per file: skip when already in the bucket, download, verify against the source .sha1,
-# put with If-None-Match '*' (precondition failed = already there -> skipped). Per version the .pom goes last
-# and is not uploaded when another file of that version failed. maven-metadata.xml* is skipped
-# (regenerated afterwards by regenerate_metadata.sh). Exits 1 when any file failed.
+# Phase 1 (sequential): crawl artifacts and versions into a work list of "artifact version" pairs.
+# Phase 2 (parallel, xargs -P BACKFILL_JOBS): one worker per version. A version whose .pom is already in the
+# bucket is complete (the .pom is uploaded last, only when every other file worked) and is skipped without
+# listing its files. Otherwise, per file: skip when already in the bucket, download, verify against the
+# source .sha1, put with If-None-Match '*' (precondition failed = already there -> skipped). Per version the
+# .pom goes last and is not uploaded when another file of that version failed. maven-metadata.xml* is skipped
+# (regenerated afterwards by regenerate_metadata.sh). Each worker writes its counters to its own file; they
+# are aggregated at the end. Exits 1 when any file failed.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -17,14 +22,6 @@ source "$here/../../publish_maven_r2/scripts/lib.sh"
 SOURCE_URL="${SOURCE_URL%/}"
 DRY_RUN="${DRY_RUN:-false}"
 PUBLIC_URL="${PUBLIC_URL%/}"
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
-
-artifacts_n=0
-versions_n=0
-uploaded=0
-skipped=0
-failed=0
 
 # list_entries <url>: relative hrefs of an HTML directory listing (one per line)
 list_entries() {
@@ -38,23 +35,16 @@ fetch() { # <url> <dest>
   curl -fsSL --retry 3 --max-time 300 -o "$2" "$1"
 }
 
-# bucket listing of the whole group, once (live mode)
-existing="$work/existing.txt"
-if [[ "$DRY_RUN" != "true" ]]; then
-  existing_raw="$(r2 s3api list-objects-v2 --bucket "$R2_BUCKET" --prefix "$GROUP_PATH/" \
-    --query 'Contents[].Key' --output text)"
-  if [[ "$existing_raw" == "None" ]]; then
-    : > "$existing"
-  else
-    tr '\t' '\n' <<< "$existing_raw" > "$existing"
-  fi
-fi
+# Worker-local counters (each worker is its own process).
+uploaded=0
+skipped=0
+failed=0
 
 already_there() { # <key>
   if [[ "$DRY_RUN" == "true" ]]; then
     [[ "$(public_status "$PUBLIC_URL/$1")" == "200" ]]
   else
-    grep -qxF -- "$1" "$existing"
+    grep -qxF -- "$1" "$BACKFILL_WORK/existing.txt"
   fi
 }
 
@@ -70,8 +60,8 @@ copy_file() {
     uploaded=$((uploaded + 1))
     return 0
   fi
-  tmp="$work/dl/$name"
-  mkdir -p "$work/dl"
+  tmp="$BACKFILL_WORK/dl/$WORKER_ID/$name"
+  mkdir -p "$BACKFILL_WORK/dl/$WORKER_ID"
   if ! fetch "$SOURCE_URL/$key" "$tmp"; then
     echo "::error::Download failed: $key"
     failed=$((failed + 1))
@@ -104,23 +94,18 @@ copy_file() {
   esac
 }
 
-: > "${ARTIFACTS_FILE:-$work/artifacts.txt}"
-artifacts_file="${ARTIFACTS_FILE:-$work/artifacts.txt}"
+# worker <index> <artifact> <version>: copies one version, writes "<complete> <uploaded> <skipped> <failed>"
+# to $BACKFILL_WORK/results/<index>. Always returns 0 so one bad version never stops the others.
+worker() {
+  local artifact="$2" version="$3" pom_name f_href name version_failed status complete=0 has_pom=false
+  local others=() sidecars=()
+  WORKER_ID="$1"
+  pom_name="$artifact-$version.pom"
 
-while IFS= read -r a_href; do
-  [[ "$a_href" == */ ]] || continue
-  artifact="${a_href%/}"
-  artifacts_n=$((artifacts_n + 1))
-  echo "$artifact" >> "$artifacts_file"
-  echo "::group::$artifact"
-  while IFS= read -r v_href; do
-    [[ "$v_href" == */ ]] || continue
-    version="${v_href%/}"
-    versions_n=$((versions_n + 1))
-    pom_name="$artifact-$version.pom"
-    others=()
-    sidecars=()
-    has_pom=false
+  if already_there "$GROUP_PATH/$artifact/$version/$pom_name"; then
+    complete=1
+    status="complete"
+  else
     while IFS= read -r f_href; do
       [[ "$f_href" == */ ]] && continue
       name="$f_href"
@@ -143,24 +128,101 @@ while IFS= read -r a_href; do
     else
       copy_file "$artifact" "$version" "$pom_name" || true
     fi
+    status="done"
+  fi
+  echo "$artifact $version: $status (uploaded $uploaded, skipped $skipped, failed $failed)"
+  echo "$complete $uploaded $skipped $failed" > "$BACKFILL_WORK/results/$1.tmp"
+  mv "$BACKFILL_WORK/results/$1.tmp" "$BACKFILL_WORK/results/$1"
+  rm -rf "$BACKFILL_WORK/dl/$1"
+  return 0
+}
+
+if [[ "${1:-}" == "--worker" ]]; then
+  shift
+  worker "$@" || true
+  exit 0
+fi
+
+JOBS="${BACKFILL_JOBS:-16}"
+if [[ ! "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
+  echo "::error::BACKFILL_JOBS must be a positive integer (got '$JOBS')"
+  exit 1
+fi
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/results"
+export BACKFILL_WORK="$work"
+export SOURCE_URL GROUP_PATH PUBLIC_URL DRY_RUN
+
+# bucket listing of the whole group, once (live mode)
+if [[ "$DRY_RUN" != "true" ]]; then
+  existing_raw="$(r2 s3api list-objects-v2 --bucket "$R2_BUCKET" --prefix "$GROUP_PATH/" \
+    --query 'Contents[].Key' --output text)"
+  if [[ "$existing_raw" == "None" ]]; then
+    : > "$work/existing.txt"
+  else
+    tr '\t' '\n' <<< "$existing_raw" > "$work/existing.txt"
+  fi
+fi
+
+# ---- Phase 1: crawl
+artifacts_file="${ARTIFACTS_FILE:-$work/artifacts.txt}"
+: > "$artifacts_file"
+worklist="$work/worklist.txt"
+: > "$worklist"
+artifacts_n=0
+versions_n=0
+while IFS= read -r a_href; do
+  [[ "$a_href" == */ ]] || continue
+  artifact="${a_href%/}"
+  artifacts_n=$((artifacts_n + 1))
+  echo "$artifact" >> "$artifacts_file"
+  while IFS= read -r v_href; do
+    [[ "$v_href" == */ ]] || continue
+    versions_n=$((versions_n + 1))
+    echo "$versions_n $artifact ${v_href%/}" >> "$worklist"
   done < <(list_entries "$SOURCE_URL/$GROUP_PATH/$artifact/")
-  echo "::endgroup::"
 done < <(list_entries "$SOURCE_URL/$GROUP_PATH/")
+echo "Crawled $artifacts_n artifacts, $versions_n versions; copying with $JOBS parallel jobs"
+
+# ---- Phase 2: parallel copy (workers re-run this script in --worker mode)
+if [[ -s "$worklist" ]]; then
+  xargs -P "$JOBS" -n 3 bash "$here/$(basename "${BASH_SOURCE[0]}")" --worker < "$worklist" || true
+fi
+
+# ---- Aggregate
+complete_n=0
+uploaded=0
+skipped=0
+failed=0
+while read -r idx artifact version; do
+  if [[ -f "$work/results/$idx" ]]; then
+    read -r c u s f < "$work/results/$idx"
+    complete_n=$((complete_n + c))
+    uploaded=$((uploaded + u))
+    skipped=$((skipped + s))
+    failed=$((failed + f))
+  else
+    echo "::error::Worker for $artifact $version did not finish"
+    failed=$((failed + 1))
+  fi
+done < "$worklist"
 
 if [[ "$DRY_RUN" == "true" ]]; then
   label_uploaded="would upload"
 else
   label_uploaded="uploaded"
 fi
-echo "Artifacts: $artifacts_n, versions: $versions_n, files $label_uploaded: $uploaded, skipped: $skipped, failed: $failed"
+echo "Artifacts: $artifacts_n, versions: $versions_n, versions already complete: $complete_n, files $label_uploaded: $uploaded, skipped: $skipped, failed: $failed"
 
 if [[ -n "${SUMMARY_FILE:-}" ]]; then
   {
     echo "## Backfill $SOURCE_URL -> R2$([[ "$DRY_RUN" == "true" ]] && echo ' (dry-run)')"
     echo ""
-    echo "| Artifacts | Versions | Files $label_uploaded | Skipped (already there) | Failed |"
-    echo "|---|---|---|---|---|"
-    echo "| $artifacts_n | $versions_n | $uploaded | $skipped | $failed |"
+    echo "| Artifacts | Versions | Versions already complete | Files $label_uploaded | Skipped (already there) | Failed |"
+    echo "|---|---|---|---|---|---|"
+    echo "| $artifacts_n | $versions_n | $complete_n | $uploaded | $skipped | $failed |"
     echo ""
   } >> "$SUMMARY_FILE"
 fi

@@ -9,6 +9,7 @@ Copies every version of a group from a source Maven repo (Maven Central by defau
 | `source-url` | no | `https://repo1.maven.org/maven2` | Base URL of the source repo (HTML listings are read). |
 | `group-path` | no | `com/raxdenstudios` | Group folder to copy, with slashes. |
 | `public-url` | no | `https://maven.raxdenstudios.com` | Public URL of the R2 repo. Dry run uses it. |
+| `jobs` | no | `16` | Number of versions copied in parallel (positive integer). |
 | `dry-run` | no | `false` | `true`: only count what would be uploaded. No credentials needed. |
 | `bucket` | no | - | R2 bucket name. Required unless `dry-run`. |
 | `account-id` | no | - | Cloudflare account id. Required unless `dry-run`. |
@@ -25,6 +26,9 @@ Secrets `CLOUDFLARE_R2_ACCESS_KEY_ID`, `CLOUDFLARE_R2_SECRET_ACCESS_KEY`. Variab
 
 ## Notes
 
+- Phase 1 crawls the source (sequential) and builds a list of `artifact version` pairs. Phase 2 copies the versions in parallel (`jobs` workers, `xargs -P`). Files of one version are copied in order by one worker.
+- A version whose `.pom` is already in the bucket is complete (the `.pom` goes last, only when all other files worked) and is skipped without listing its files. Live mode checks the one-time bucket listing; dry run sends a public HEAD request. The summary counts them as "Versions already complete".
+- Each worker writes its counters to its own file; they are summed at the end. The log has one line per version. A failed version does not stop the others.
 - Each file is checked against the `.sha1` of the source.
 - Nothing is overwritten (`If-None-Match`). A second run uploads 0 files.
 - The `.pom` file goes last for each version, and only if all other files worked.
