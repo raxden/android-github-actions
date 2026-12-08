@@ -49,17 +49,7 @@ runs:
       env:
         BUILD_TYPE: ${{ inputs.build-type }}
         GRADLE_ARGS: ${{ inputs.gradle-args }}
-      run: |
-        set -euo pipefail
-        if [[ ! "$BUILD_TYPE" =~ ^[A-Za-z0-9]+$ ]]; then
-          echo "::error::Invalid build-type '$BUILD_TYPE' (expected letters and digits only)"
-          exit 1
-        fi
-        task="test${BUILD_TYPE}UnitTest"
-        echo "::group::./gradlew $task"
-        # shellcheck disable=SC2086
-        ./gradlew "$task" --stacktrace $GRADLE_ARGS
-        echo "::endgroup::"
+      run: bash "$GITHUB_ACTION_PATH/scripts/run_tests.sh"
 
     - name: Upload test outputs
       if: always() && inputs.upload == 'true'
@@ -75,56 +65,4 @@ runs:
       shell: bash
       env:
         JOB_STATUS: ${{ job.status }}
-      run: |
-        set -euo pipefail
-        python3 -I - <<'PY'
-        import glob, os
-        import xml.etree.ElementTree as ET
-
-        MAX = 20
-        tests = failures = skipped = 0
-        failed = []
-        files = glob.glob("**/build/test-results/**/TEST-*.xml", recursive=True)
-
-        for f in files:
-            try:
-                root = ET.parse(f).getroot()
-            except ET.ParseError:
-                continue
-            for case in root.iter("testcase"):
-                tests += 1
-                cls = case.get("classname", "?")
-                name = case.get("name", "?")
-                bad = case.find("failure")
-                if bad is None:
-                    bad = case.find("error")
-                if bad is not None:
-                    failures += 1
-                    msg = (bad.get("message") or bad.text or "").strip().splitlines()
-                    failed.append((cls, name, msg[0] if msg else ""))
-                elif case.find("skipped") is not None:
-                    skipped += 1
-
-        def esc(t):
-            return t.replace("|", "\\|").replace("<", "&lt;").replace(">", "&gt;")
-
-        out = ["## 🧪 Unit tests", ""]
-        if not files:
-            out.append("No test results found (**%s**)." % os.environ.get("JOB_STATUS", "unknown"))
-        else:
-            icon = "❌" if failures else "✅"
-            out.append("%s **%d** tests, **%d** failed, **%d** skipped" % (icon, tests, failures, skipped))
-        out.append("")
-        if failed:
-            out += ["| Failing test | Message |", "|---|---|"]
-            for cls, name, msg in failed[:MAX]:
-                out.append("| `%s.%s` | %s |" % (cls, name, esc(msg[:200])))
-            if len(failed) > MAX:
-                out += ["", "_... and %d more_" % (len(failed) - MAX)]
-            out.append("")
-            for cls, name, _ in failed[:MAX]:
-                print("::error title=Test failed::%s.%s" % (cls, name))
-
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as fh:
-            fh.write("\n".join(out) + "\n")
-        PY
+      run: python3 -I "$GITHUB_ACTION_PATH/scripts/summary.py"
