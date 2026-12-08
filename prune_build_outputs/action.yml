@@ -21,20 +21,4 @@ runs:
       shell: bash
       env:
         KEEP: ${{ inputs.keep }}
-      run: |
-        set -euo pipefail
-
-        keep="${KEEP#./}"
-        keep="${keep%/}"
-        args=()
-        if [[ -n "$keep" ]]; then
-          args=(-not -path "./$keep" -not -path "./$keep/*")
-        fi
-
-        echo "Before:"
-        df -h /
-        find . -type d -name build -not -path '*/node_modules/*' -not -path './.git/*' \
-          -not -path './.gradle/*' ${args[@]+"${args[@]}"} \
-          -prune -exec rm -rf {} +
-        echo "After:"
-        df -h /
+      run: bash "$GITHUB_ACTION_PATH/scripts/prune.sh"
