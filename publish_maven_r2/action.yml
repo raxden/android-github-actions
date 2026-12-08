@@ -76,9 +76,7 @@ runs:
   steps:
     - name: Check AWS CLI supports conditional writes
       shell: bash
-      run: |
-        set -euo pipefail
-        "${{ github.action_path }}/scripts/check_aws_cli.sh"
+      run: bash "$GITHUB_ACTION_PATH/scripts/check_aws_cli.sh"
 
     - name: Validate inputs
       id: prepare
@@ -91,49 +89,7 @@ runs:
         INPUT_ACCOUNT_ID: ${{ inputs.account-id }}
         INPUT_ACCESS_KEY_ID: ${{ inputs.access-key-id }}
         INPUT_SECRET_ACCESS_KEY: ${{ inputs.secret-access-key }}
-      run: |
-        set -euo pipefail
-
-        echo "$INPUT_MODULES" | jq -e 'if type == "array" and all(type == "string") then . else error("modules must be a JSON array of strings") end' > /dev/null \
-          || { echo "::error::modules must be a JSON array of Gradle paths"; exit 1; }
-
-        if [[ "$INPUT_DRY_RUN" != "true" && "$INPUT_DRY_RUN" != "false" ]]; then
-          echo "::error::dry-run must be 'true' or 'false'"
-          exit 1
-        fi
-
-        if [[ "$(echo "$INPUT_MODULES" | jq 'length')" -eq 0 ]]; then
-          echo "Nothing to publish"
-          echo "skip=true" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
-        echo "skip=false" >> "$GITHUB_OUTPUT"
-
-        if [[ "$INPUT_DRY_RUN" == "false" ]]; then
-          missing=""
-          [[ -n "$INPUT_BUCKET" ]] || missing="$missing bucket"
-          [[ -n "$INPUT_ACCOUNT_ID" ]] || missing="$missing account-id"
-          [[ -n "$INPUT_ACCESS_KEY_ID" ]] || missing="$missing access-key-id"
-          [[ -n "$INPUT_SECRET_ACCESS_KEY" ]] || missing="$missing secret-access-key"
-          if [[ -n "$missing" ]]; then
-            echo "::error::Missing required inputs (only optional with dry-run):$missing"
-            exit 1
-          fi
-          if [[ ! "$INPUT_ACCOUNT_ID" =~ ^[A-Za-z0-9]+$ ]]; then
-            echo "::error::account-id must be alphanumeric"
-            exit 1
-          fi
-          if [[ ! "$INPUT_BUCKET" =~ ^[a-z0-9][a-z0-9.-]*$ ]]; then
-            echo "::error::bucket is not a valid bucket name"
-            exit 1
-          fi
-        fi
-
-        # Non-BOM modules first, BOM last
-        tasks=$(echo "$INPUT_MODULES" | jq -r --arg bom "$INPUT_BOM_MODULE" \
-          '([.[] | select(. != $bom)] + [.[] | select(. == $bom)]) | map(. + ":publishAllPublicationsToStagingRepository") | join(" ")')
-        echo "tasks=$tasks" >> "$GITHUB_OUTPUT"
-        echo "Gradle tasks: $tasks"
+      run: bash "$GITHUB_ACTION_PATH/scripts/validate_inputs.sh"
 
     - name: Build signed staging repo
       if: steps.prepare.outputs.skip != 'true'
@@ -145,19 +101,7 @@ runs:
         INPUT_STAGING_DIR: ${{ inputs.staging-dir }}
         INPUT_GRADLE_ARGS: ${{ inputs.gradle-args }}
         TASKS: ${{ steps.prepare.outputs.tasks }}
-      run: |
-        set -euo pipefail
-
-        if [[ -z "$INPUT_STAGING_DIR" || "$INPUT_STAGING_DIR" == "/" || "$INPUT_STAGING_DIR" == "." || "$INPUT_STAGING_DIR" == ".." || "$INPUT_STAGING_DIR" == /* || "$INPUT_STAGING_DIR" == *..* ]]; then
-          echo "::error::staging-dir must be a relative path inside the workspace"
-          exit 1
-        fi
-        rm -rf "$INPUT_STAGING_DIR"
-
-        echo "::group::./gradlew $TASKS"
-        # shellcheck disable=SC2086
-        ./gradlew $TASKS $INPUT_GRADLE_ARGS
-        echo "::endgroup::"
+      run: bash "$GITHUB_ACTION_PATH/scripts/build_staging.sh"
 
     - name: Discover versions and check immutability
       id: discover
@@ -171,19 +115,7 @@ runs:
         ACCOUNT_ID: ${{ inputs.account-id }}
         AWS_ACCESS_KEY_ID: ${{ inputs.access-key-id }}
         AWS_SECRET_ACCESS_KEY: ${{ inputs.secret-access-key }}
-      run: |
-        set -euo pipefail
-        PUBLIC_URL="${PUBLIC_URL%/}"
-        export PUBLIC_URL
-        if [[ "$DRY_RUN" != "true" ]]; then
-          R2_ENDPOINT="https://${ACCOUNT_ID}.r2.cloudflarestorage.com"
-          export R2_ENDPOINT
-        fi
-        tsv="$RUNNER_TEMP/publish-maven-r2-versions.tsv"
-        "${{ github.action_path }}/scripts/discover_and_check.sh" "$INPUT_STAGING_DIR" "$tsv"
-
-        published=$(jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") | {artifact: .[0], version: .[1]})' "$tsv")
-        echo "published=$published" >> "$GITHUB_OUTPUT"
+      run: bash "$GITHUB_ACTION_PATH/scripts/discover.sh"
 
     - name: Upload to R2
       if: steps.prepare.outputs.skip != 'true' && inputs.dry-run != 'true'
@@ -194,11 +126,7 @@ runs:
         ACCOUNT_ID: ${{ inputs.account-id }}
         AWS_ACCESS_KEY_ID: ${{ inputs.access-key-id }}
         AWS_SECRET_ACCESS_KEY: ${{ inputs.secret-access-key }}
-      run: |
-        set -euo pipefail
-        R2_ENDPOINT="https://${ACCOUNT_ID}.r2.cloudflarestorage.com"
-        export R2_ENDPOINT
-        "${{ github.action_path }}/scripts/upload.sh" "$INPUT_STAGING_DIR" "$RUNNER_TEMP/publish-maven-r2-versions.tsv"
+      run: bash "$GITHUB_ACTION_PATH/scripts/upload_to_r2.sh"
 
     - name: Regenerate maven-metadata.xml
       if: steps.prepare.outputs.skip != 'true'
@@ -211,27 +139,14 @@ runs:
         ACCOUNT_ID: ${{ inputs.account-id }}
         AWS_ACCESS_KEY_ID: ${{ inputs.access-key-id }}
         AWS_SECRET_ACCESS_KEY: ${{ inputs.secret-access-key }}
-      run: |
-        set -euo pipefail
-        PUBLIC_URL="${PUBLIC_URL%/}"
-        export PUBLIC_URL STAGING_DIR
-        if [[ "$DRY_RUN" != "true" ]]; then
-          R2_ENDPOINT="https://${ACCOUNT_ID}.r2.cloudflarestorage.com"
-          export R2_ENDPOINT
-        fi
-        mapfile -t artifacts < <(cut -f1 "$RUNNER_TEMP/publish-maven-r2-versions.tsv" | sort -u)
-        "${{ github.action_path }}/scripts/regenerate_metadata.sh" "${artifacts[@]}"
+      run: bash "$GITHUB_ACTION_PATH/scripts/regenerate.sh"
 
     - name: Verify public availability
       if: steps.prepare.outputs.skip != 'true' && inputs.dry-run != 'true'
       shell: bash
       env:
         PUBLIC_URL: ${{ inputs.public-url }}
-      run: |
-        set -euo pipefail
-        PUBLIC_URL="${PUBLIC_URL%/}"
-        export PUBLIC_URL
-        "${{ github.action_path }}/scripts/verify_public.sh" "$RUNNER_TEMP/publish-maven-r2-versions.tsv"
+      run: bash "$GITHUB_ACTION_PATH/scripts/verify.sh"
 
     - name: Summary
       if: steps.prepare.outputs.skip != 'true'
@@ -239,31 +154,4 @@ runs:
       env:
         DRY_RUN: ${{ inputs.dry-run }}
         PUBLIC_URL: ${{ inputs.public-url }}
-      run: |
-        set -euo pipefail
-        PUBLIC_URL="${PUBLIC_URL%/}"
-        tsv="$RUNNER_TEMP/publish-maven-r2-versions.tsv"
-        group_path="com/raxdenstudios"
-
-        notice=""
-        {
-          if [[ "$DRY_RUN" == "true" ]]; then
-            echo "## Dry run: would publish to Maven repo on R2 (nothing uploaded)"
-          else
-            echo "## Published to Maven repo on R2"
-          fi
-          echo ""
-          echo "| Artifact | Version | URL |"
-          echo "|---|---|---|"
-          while IFS=$'\t' read -r artifact version; do
-            echo "| \`$artifact\` | \`$version\` | $PUBLIC_URL/$group_path/$artifact/$version/ |"
-            notice="${notice}${notice:+, }$artifact $version"
-          done < "$tsv"
-          echo ""
-        } >> "$GITHUB_STEP_SUMMARY"
-
-        if [[ "$DRY_RUN" == "true" ]]; then
-          echo "::notice title=Maven R2 dry-run::Would publish $notice"
-        else
-          echo "::notice title=Maven R2 publish::Published $notice"
-        fi
+      run: bash "$GITHUB_ACTION_PATH/scripts/summary.sh"
