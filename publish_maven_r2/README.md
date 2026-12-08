@@ -1,0 +1,99 @@
+# `publish_maven_r2`
+
+Signs Gradle modules and publishes them to the Maven repo on Cloudflare R2. The repo is public at `https://maven.raxdenstudios.com`. The BOM (bill of materials) is published last.
+
+## Inputs
+
+| Name | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `modules` | yes | - | JSON array of Gradle module paths to publish. |
+| `bom-module` | no | `:bom` | Gradle path of the BOM. Its artifact must be named `bom` or `*-bom`. It is staged and uploaded last. |
+| `staging-dir` | no | `build/staging-repo` | Local Maven repo (named `staging` in the libraries). Deleted before each run. |
+| `public-url` | no | `https://maven.raxdenstudios.com` | Public URL, used by dry-run checks and the final check. |
+| `dry-run` | no | `false` | `true`: upload nothing and need no R2 credentials. |
+| `bucket` | no | - | R2 bucket name. Required unless `dry-run`. |
+| `account-id` | no | - | Cloudflare account id. Required unless `dry-run`. |
+| `access-key-id` | no | - | R2 access key id. Required unless `dry-run`. |
+| `secret-access-key` | no | - | R2 secret access key. Required unless `dry-run`. |
+| `signing-key` | no | - | ASCII-armored GPG private key. |
+| `signing-key-id` | no | - | Last 8 characters of the key fingerprint. |
+| `signing-password` | no | - | GPG key passphrase. |
+| `gradle-args` | no | `--no-configuration-cache` | Extra Gradle arguments. |
+
+The signing values are sent to the Gradle step only, as `SIGNING_KEY`, `SIGNING_KEY_ID` and `SIGNING_PASSWORD`.
+
+## Outputs
+
+| Name | Meaning |
+| --- | --- |
+| `published` | JSON array such as `[{"artifact":"platform-featureflag","version":"1.1.0"}]`. With `dry-run`: the versions that would be published. |
+
+## Secrets and variables
+
+| Kind | Name | Passed as |
+| --- | --- | --- |
+| secret | `CLOUDFLARE_R2_ACCESS_KEY_ID` | `access-key-id` |
+| secret | `CLOUDFLARE_R2_SECRET_ACCESS_KEY` | `secret-access-key` |
+| variable | `CLOUDFLARE_R2_ACCOUNT_ID` | `account-id` |
+| variable | `CLOUDFLARE_R2_BUCKET` | `bucket` |
+| secret | `SIGNING_KEY`, `SIGNING_KEY_ID`, `SIGNING_PASSWORD` | `signing-key`, `signing-key-id`, `signing-password` |
+
+## How it works
+
+1. It runs `./gradlew <module>:publishAllPublicationsToStagingRepository` for all modules (BOM last).
+2. It finds `com/raxdenstudios/<artifact>/<version>/` in the staging repo. A file outside `com/raxdenstudios/` stops the run.
+3. Before any upload, it checks that no version exists yet. A version exists when its `.pom` is in the bucket. If one does, the run fails with `Version already published`. To publish again, raise the version.
+4. It uploads with `put-object --if-none-match '*'`, so the server refuses overwrites. Non-BOM artifacts go first, the BOM last. In each version, the `.pom` goes last.
+5. If an earlier run stopped half way, a 412 on a non-pom file is retried as an overwrite. A 412 on a `.pom` always fails.
+6. It builds `maven-metadata.xml` and its checksums again from the bucket list. It uses `If-Match` and retries up to 3 times.
+7. It checks each `.pom` through the public URL and writes a summary table.
+
+`maven-metadata.xml*` from staging is never uploaded.
+
+## Cache headers
+
+| Objects | `Cache-Control` |
+| --- | --- |
+| Artifacts and their signatures and checksums | `public, max-age=31536000, immutable` |
+| `maven-metadata.xml` and its checksums | `public, max-age=60` |
+
+Cloudflare must follow the origin `Cache-Control` for the host. It must not cache 404 answers.
+
+## Notes
+
+- It needs AWS CLI v2 with conditional writes. `ubuntu-latest` has it. If not, the first step fails.
+- Writes use the R2 S3 API: `https://<account-id>.r2.cloudflarestorage.com`, region `auto`.
+- Offline tests (fake `aws`, local HTTP server): `publish_maven_r2/tests/run_tests.sh`.
+- Metadata script: `publish_maven_r2/scripts/regenerate_metadata.sh <artifact...>`.
+
+## Example
+
+```yaml
+- uses: raxden/android-github-actions/publish_maven_r2@master
+  with:
+    modules: '[":platform:featureflag",":bom"]'
+    bucket: ${{ vars.CLOUDFLARE_R2_BUCKET }}
+    account-id: ${{ vars.CLOUDFLARE_R2_ACCOUNT_ID }}
+    access-key-id: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID }}
+    secret-access-key: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
+    signing-key: ${{ secrets.SIGNING_KEY }}
+    signing-key-id: ${{ secrets.SIGNING_KEY_ID }}
+    signing-password: ${{ secrets.SIGNING_PASSWORD }}
+```
+
+Check on a pull request, without R2 credentials:
+
+```yaml
+- uses: raxden/android-github-actions/publish_maven_r2@master
+  with:
+    modules: '[":platform:featureflag",":bom"]'
+    dry-run: 'true'
+    signing-key: ${{ secrets.SIGNING_KEY }}
+```
+
+## See also
+
+- [`backfill_maven_r2`](../backfill_maven_r2/README.md)
+- [`publish`](../publish/README.md) (Maven Central, kept for rollback)
+- [All actions](../README.md)
+- [Conventions](../docs/conventions.md)
