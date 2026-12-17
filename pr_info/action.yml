@@ -1,5 +1,5 @@
 name: Get PR info
-description: 'Resolves pull-request metadata (title, number) from the event payload, the GitHub API, or the commit message as a fallback. Infers a suggested semver bump (patch/minor/major) from the PR title.'
+description: 'Resolves pull-request metadata (title, number) from the event payload, the GitHub API, or the commit message as a fallback. Infers a suggested semver bump (patch/minor/major) from the PR title: leading [Major]/[Feature] or the words major/minor, otherwise patch.'
 
 outputs:
   title:
@@ -12,7 +12,7 @@ outputs:
     description: "Resolution strategy used: pr_event (event payload) | api (GitHub REST API) | commit (commit message fallback)"
     value: ${{ steps.resolve.outputs.source }}
   bump:
-    description: "Suggested semver bump inferred from the PR title: major | minor | patch"
+    description: "Suggested semver bump inferred from the PR title (leading [Major] or word major -> major; leading [Feature] or word minor -> minor; otherwise patch)"
     value: ${{ steps.resolve.outputs.bump }}
 
 runs:

@@ -28,7 +28,7 @@ Permission `contents: write`.
 
 ## Notes
 
-- Bump rule from the leading `[Type]` of the title: `[Major]` is major, `[Feature]` is minor, anything else is patch. The `bump` output of `pr_info` is not used.
+- Bump rule from the leading `[Type]` of the title: `[Major]` is major, `[Feature]` is minor, anything else is patch. The `bump` output of `pr_info` is not used (it also reads the words major/minor anywhere in the title).
 - The next version comes from the highest existing tag (`sort -V`). If the push loses a race, the action fetches the tags and tries again (up to 5 times).
 - Tags must follow commit order. If a newer commit is already tagged, it creates nothing, prints a warning and sets `skipped` to `true`. `version` is empty then, so do not deploy.
 - If the highest tag is not on the pushed branch, the step fails. It also fails when no base tag exists.

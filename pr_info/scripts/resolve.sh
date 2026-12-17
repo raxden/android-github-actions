@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Resolves the PR title and number (event, API or commit message) and a suggested bump.
+# Resolves the PR title and number (event, API or commit message) and a suggested bump
+# (leading [Major]/[Feature] type or the words major/minor; otherwise patch).
 #
 # Env:
 #   GH_TOKEN
@@ -80,14 +81,13 @@ title="$(printf '%s' "$title" | tr '\r\n' '  ' | sed -E 's/^[[:space:]]+|[[:spac
 # ------------------------------------------------------------
 t="$(echo "$title" | tr '[:upper:]' '[:lower:]')"
 
+# First match wins: a leading [Major] or the word major -> major; a leading
+# [Feature] or the word minor -> minor; anything else -> patch.
 bump="patch"
-# shellcheck disable=SC2337
-if echo "$t" | grep -Eq '(^|[^a-z])major([^a-z]|$)'; then
+if [[ "$t" == "[major]"* ]] || grep -Eq '(^|[^a-z])major([^a-z]|$)' <<< "$t"; then
   bump="major"
-elif echo "$t" | grep -Eq '(^|[^a-z])minor([^a-z]|$)'; then
+elif [[ "$t" == "[feature]"* ]] || grep -Eq '(^|[^a-z])minor([^a-z]|$)' <<< "$t"; then
   bump="minor"
-elif echo "$t" | grep -Eq '(^|[^a-z])patch([^a-z]|$)'; then
-  bump="patch"
 fi
 
 echo "Resolved source: $source"
