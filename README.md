@@ -29,7 +29,7 @@ steps:
 | [`detect_changes_since_last_run`](detect_changes_since_last_run/README.md) | Tells if the commit changed since the last successful run. |
 | [`has_pr_label`](has_pr_label/README.md) | Tells if the PR of a commit has a label. |
 | [`info`](info/README.md) | Writes run details to the job summary. |
-| [`pr_info`](pr_info/README.md) | Finds the PR title and number and a suggested bump. |
+| [`pr_info`](pr_info/README.md) | Finds the PR title and number and a suggested bump from the title type. |
 | [`prune_build_outputs`](prune_build_outputs/README.md) | Deletes build folders to free disk space. |
 | [`reports`](reports/README.md) | Makes JaCoCo reports and sends them to Codecov. |
 | [`setup`](setup/README.md) | Installs the JDK and sets up Gradle with caches. |

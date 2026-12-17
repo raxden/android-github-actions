@@ -6,7 +6,7 @@ description: >-
   and optionally `pr-number`, typically from the `pr_info` outputs `title` and
   `number`. The bump comes from the leading [Type] of the title ([Major] ->
   major, [Feature] -> minor, anything else or no match -> patch); the `bump`
-  output of `pr_info` follows different rules and is NOT used. The next
+  output of `pr_info` is NOT used (it also reads the words major/minor anywhere in the title). The next
   version is the highest existing MAJOR.MINOR.PATCH tag (sort -V) bumped
   accordingly; when the push is rejected because a concurrent run took the
   name, it fetches the tags again and retries (up to 5 attempts). Tags stay
