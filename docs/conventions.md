@@ -95,3 +95,19 @@ Each action has a `README.md` in its folder. Check inputs and outputs against `a
 ## See also
 
 - [README](../README.md)
+
+## CI
+
+`.github/workflows/ci.yml` runs on every pull request and on pushes to `master`. This repo has no Gradle build, so the checks are small and fast.
+
+| Job | What it checks | Run it locally |
+|---|---|---|
+| `Shellcheck` | `shellcheck` on every tracked `*.sh` file, with no severity filter | `bash .github/scripts/run_shellcheck.sh` |
+| `Offline tests` | Every `<action>/tests/run_tests.sh` (no network, no credentials) | `bash .github/scripts/run_offline_tests.sh` |
+| `Actions and workflows` | Every `<action>/action.yml` (valid YAML, `name`, `description`, `composite`, `shell` on every `run` step, no `${{ }}` inside `run`) and `actionlint` on the workflows | `ruby .github/scripts/check_actions.rb` and `actionlint .github/workflows/*.yml` |
+| `Status` | Fails unless the three jobs above succeed. Use this one check name if you need a required check | - |
+
+- The tools need `shellcheck`, `actionlint`, `ruby`, `jq`, `openssl`, `curl`, `python3` and bash 4 or newer (`brew install shellcheck actionlint bash`).
+- Add a new offline test as `<action>/tests/run_tests.sh`: the CI finds it by name.
+- Old `${{ }}` uses inside `run` can be listed in `.github/scripts/run-expression-allowlist.txt` (`<path>|<step name>`). The list is empty today. The check fails on new violations and on entries that are no longer needed.
+- A `shellcheck` finding that is on purpose gets an inline `# shellcheck disable=SCxxxx # reason`.

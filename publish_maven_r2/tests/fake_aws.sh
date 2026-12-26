@@ -13,6 +13,7 @@ cmd="$2"
 shift 2
 
 output="text" bucket="" key="" body="" prefix="" delim="" query="" inm="" im="" cc="" ct=""
+# shellcheck disable=SC2034 # --query is parsed but the fake ignores it
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --bucket) bucket="$2" ;;

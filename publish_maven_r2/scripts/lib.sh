@@ -12,7 +12,9 @@ export AWS_PAGER=''
 
 # Exit status of r2_put when the server answers 412 (exit codes cannot exceed 255).
 RC_PRECONDITION=90
+# shellcheck disable=SC2034 # used by the scripts that source this file
 IMMUTABLE_CACHE='public, max-age=31536000, immutable'
+# shellcheck disable=SC2034 # used by the scripts that source this file
 METADATA_CACHE='public, max-age=60'
 
 r2() {
