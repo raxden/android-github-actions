@@ -61,6 +61,11 @@ inputs:
     required: false
     default: ''
 
+  upload-jobs:
+    description: 'Parallel jobs for the immutability check, the uploads and the metadata step (integer 1-32). Use 1 to run serially'
+    required: false
+    default: '8'
+
   gradle-args:
     description: 'Extra Gradle arguments appended to the publish tasks'
     required: false
@@ -108,6 +113,7 @@ runs:
       if: steps.prepare.outputs.skip != 'true'
       shell: bash
       env:
+        UPLOAD_JOBS: ${{ inputs.upload-jobs }}
         DRY_RUN: ${{ inputs.dry-run }}
         PUBLIC_URL: ${{ inputs.public-url }}
         INPUT_STAGING_DIR: ${{ inputs.staging-dir }}
@@ -121,6 +127,7 @@ runs:
       if: steps.prepare.outputs.skip != 'true' && inputs.dry-run != 'true'
       shell: bash
       env:
+        UPLOAD_JOBS: ${{ inputs.upload-jobs }}
         INPUT_STAGING_DIR: ${{ inputs.staging-dir }}
         R2_BUCKET: ${{ inputs.bucket }}
         ACCOUNT_ID: ${{ inputs.account-id }}
@@ -132,6 +139,7 @@ runs:
       if: steps.prepare.outputs.skip != 'true'
       shell: bash
       env:
+        UPLOAD_JOBS: ${{ inputs.upload-jobs }}
         DRY_RUN: ${{ inputs.dry-run }}
         PUBLIC_URL: ${{ inputs.public-url }}
         STAGING_DIR: ${{ inputs.staging-dir }}

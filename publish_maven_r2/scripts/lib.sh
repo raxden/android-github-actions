@@ -75,6 +75,18 @@ r2_put() {
   return 1
 }
 
+# resolve_jobs: sets PARALLEL_JOBS from UPLOAD_JOBS (default 8, integer 1-32).
+# Returns 1 after printing an ::error:: line when the value is not valid. Call it as `resolve_jobs || exit 1`.
+resolve_jobs() {
+  local jobs="${UPLOAD_JOBS:-8}"
+  if [[ ! "$jobs" =~ ^[0-9]+$ ]] || ((10#$jobs < 1 || 10#$jobs > 32)); then
+    echo "::error::UPLOAD_JOBS must be an integer from 1 to 32 (got '$jobs')"
+    return 1
+  fi
+  # shellcheck disable=SC2034 # read by the scripts that source this file
+  PARALLEL_JOBS=$((10#$jobs))
+}
+
 # public_status <url>: HTTP status code of a HEAD request ("000" on connection failure).
 public_status() {
   curl -s -o /dev/null -I -w '%{http_code}' --retry 2 --max-time 30 "$1" || true

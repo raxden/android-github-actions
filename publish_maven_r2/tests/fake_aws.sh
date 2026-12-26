@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Minimal local stand-in for `aws s3api` used by run_tests.sh. Objects live in $FAKE_S3_DIR/<bucket>/<key>,
 # their headers in $FAKE_S3_DIR/.meta/<bucket>/<key>. Supports head-object, put-object (conditional
-# writes), list-objects-v2 (prefix, delimiter, --query CommonPrefixes[].Prefix / Contents[].Key as text).
+# writes), list-objects-v2 (prefix, delimiter, --query CommonPrefixes[].Prefix as text, and
+# --query Contents[].Key with --output json: a JSON array of keys, or null when nothing matches, like the
+# real CLI after it merged the pages). The put log is appended with one small write, safe for parallel puts.
 set -euo pipefail
 
 [[ "${1:-}" == "--version" ]] && { echo "aws-cli/fake"; exit 0; }
@@ -10,7 +12,7 @@ set -euo pipefail
 cmd="$2"
 shift 2
 
-bucket="" key="" body="" prefix="" delim="" query="" inm="" im="" cc="" ct=""
+output="text" bucket="" key="" body="" prefix="" delim="" query="" inm="" im="" cc="" ct=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --bucket) bucket="$2" ;;
@@ -23,7 +25,7 @@ while [[ $# -gt 0 ]]; do
     --if-match) im="$2" ;;
     --cache-control) cc="$2" ;;
     --content-type) ct="$2" ;;
-    --output) ;;
+    --output) output="$2" ;;
     --generate-cli-skeleton) echo '{"IfMatch":"","IfNoneMatch":""}'; exit 0 ;;
     *) echo "fake aws: unknown arg $1" >&2; exit 1 ;;
   esac
@@ -68,8 +70,17 @@ case "$cmd" in
       fi
       echo "${out:-None}"
     else
-      out="$(cd "$root" && find . -type f | sed 's|^\./||' | grep -F "$prefix" | grep "^$prefix" | tr '\n' '\t' | sed 's/\t$//' || true)"
-      echo "${out:-None}"
+      keys="$(cd "$root" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | awk -v p="$prefix" 'index($0, p) == 1' || true)"
+      if [[ "$output" == "json" ]]; then
+        if [[ -z "$keys" ]]; then
+          echo null
+        else
+          printf '%s\n' "$keys" | jq -R . | jq -s .
+        fi
+      else
+        out="$(printf '%s' "$keys" | tr '\n' '\t')"
+        echo "${out:-None}"
+      fi
     fi
     ;;
   *) echo "fake aws: unsupported command $cmd" >&2; exit 1 ;;

@@ -18,6 +18,7 @@ Signs Gradle modules and publishes them to the Maven repo on Cloudflare R2. The 
 | `signing-key` | no | - | ASCII-armored GPG private key. |
 | `signing-key-id` | no | - | Last 8 characters of the key fingerprint. |
 | `signing-password` | no | - | GPG key passphrase. |
+| `upload-jobs` | no | `8` | Parallel jobs for the immutability check, the uploads and the metadata step. Integer from 1 to 32. `1` runs everything one by one. |
 | `gradle-args` | no | `--no-configuration-cache` | Extra Gradle arguments. |
 
 The signing values are sent to the Gradle step only, as `SIGNING_KEY`, `SIGNING_KEY_ID` and `SIGNING_PASSWORD`.
@@ -42,10 +43,16 @@ The signing values are sent to the Gradle step only, as `SIGNING_KEY`, `SIGNING_
 
 1. It runs `./gradlew <module>:publishAllPublicationsToStagingRepository` for all modules (BOM last).
 2. It finds `com/raxdenstudios/<artifact>/<version>/` in the staging repo. A file outside `com/raxdenstudios/` stops the run.
-3. Before any upload, it checks that no version exists yet. A version exists when its `.pom` is in the bucket. If one does, the run fails with `Version already published`. To publish again, raise the version.
-4. It uploads with `put-object --if-none-match '*'`, so the server refuses overwrites. Non-BOM artifacts go first, the BOM last. In each version, the `.pom` goes last.
+3. Before any upload, it checks (in parallel) that no version exists yet. A version exists when its `.pom` is in the bucket. If one does, the run fails with `Version already published`. To publish again, raise the version.
+4. It uploads with `put-object --if-none-match '*'`, so the server refuses overwrites. Files go in parallel (`upload-jobs`), in four phases. A phase starts only when the one before had no failure:
+   1. All files of the non-BOM versions, except the `.pom`.
+   2. The `.pom` of every non-BOM version.
+   3. All files of the BOM, except its `.pom`.
+   4. The `.pom` of the BOM.
+
+   So a `.pom` is never uploaded before the other files of its version, and nothing of the BOM is uploaded before every other `.pom`. If a file fails, the run stops after that phase.
 5. If an earlier run stopped half way, a 412 on a non-pom file is retried as an overwrite. A 412 on a `.pom` always fails.
-6. It builds `maven-metadata.xml` and its checksums again from the bucket list. It uses `If-Match` and retries up to 3 times.
+6. It builds `maven-metadata.xml` and its checksums again from the bucket. It lists each artifact once (one `list-objects-v2` call) and takes a version when its `.pom` key exists. Artifacts run in parallel. It uses `If-Match` and retries up to 3 times.
 7. It checks each `.pom` through the public URL and writes a summary table.
 
 `maven-metadata.xml*` from staging is never uploaded.

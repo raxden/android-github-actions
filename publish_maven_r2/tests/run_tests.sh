@@ -205,4 +205,127 @@ grep -qE 'versions already complete: 14, files would upload: 5, skipped: 3, fail
 BACKFILL_JOBS=0 "$backfill" > /dev/null 2>&1 && fail "BACKFILL_JOBS=0 should be rejected"
 ok "backfill dry-run: parallel public HEAD checks, jobs validated"
 
+# ---- 11. parallel upload: phase order with several versions and two BOMs at UPLOAD_JOBS=4
+reset_bucket() { rm -rf "$FAKE_S3_DIR"; mkdir -p "$FAKE_S3_DIR"; }
+log_line() { grep -n -- "$1" "$FAKE_S3_DIR/.log" | cut -d: -f1; } # line numbers of puts whose key matches (fixed string)
+first_of() { log_line "$1" | head -n 1; }
+last_of() { log_line "$1" | tail -n 1; }
+stg4="$tmp/staging4"
+mkversion "$stg4" core-a 1.0.0
+mkversion "$stg4" core-b 1.0.0
+mkversion "$stg4" core-b 1.1.0
+mkversion "$stg4" platform-bom 3.1.0
+mkversion "$stg4" extra-bom 1.0.0
+reset_bucket
+"$scripts/discover_and_check.sh" "$stg4" "$tmp/v7.tsv" > /dev/null
+[[ "$(cut -f1 "$tmp/v7.tsv" | tr '\n' ' ')" == "core-a core-b core-b extra-bom platform-bom " ]] || fail "tsv order: $(cat "$tmp/v7.tsv")"
+UPLOAD_JOBS=4 "$scripts/upload.sh" "$stg4" "$tmp/v7.tsv" > "$tmp/out.txt" 2>&1 || fail "parallel upload: $(cat "$tmp/out.txt")"
+grep -q '^Uploaded 40 files$' "$tmp/out.txt" || fail "uploaded count: $(tail -n 2 "$tmp/out.txt")"
+[[ "$(wc -l < "$FAKE_S3_DIR/.log" | tr -d ' ')" == 40 ]] || fail "put count"
+for av in core-a/1.0.0 core-b/1.0.0 core-b/1.1.0 platform-bom/3.1.0 extra-bom/1.0.0; do
+  a="${av%/*}" v="${av#*/}"
+  pom_n="$(log_line "$G/$a/$v/$a-$v.pom\$" | head -n 1)"
+  [[ -n "$pom_n" ]] || fail "no pom put for $av"
+  [[ "$(last_of "$G/$a/$v/")" == "$pom_n" ]] || fail "pom is not the last put of $av"
+done
+last_nonpom=0 first_pom=999999 last_nonbom_pom=0 first_bom=999999
+while IFS= read -r line; do
+  n="${line%%:*}" key="${line#*:put }"
+  case "$key" in
+    */core-[ab]/*) isbom=false ;;
+    *) isbom=true ;;
+  esac
+  case "$key" in *.pom) ispom=true ;; *) ispom=false ;; esac
+  if [[ "$isbom" == false && "$ispom" == false && $n -gt $last_nonpom ]]; then last_nonpom=$n; fi
+  if [[ "$ispom" == true && $n -lt $first_pom ]]; then first_pom=$n; fi
+  if [[ "$isbom" == false && "$ispom" == true && $n -gt $last_nonbom_pom ]]; then last_nonbom_pom=$n; fi
+  if [[ "$isbom" == true && $n -lt $first_bom ]]; then first_bom=$n; fi
+done < <(grep -n '' "$FAKE_S3_DIR/.log")
+[[ $first_pom -gt $last_nonpom ]] || fail "a .pom was put before the last non-pom file of the modules ($first_pom <= $last_nonpom)"
+[[ $first_bom -gt $last_nonbom_pom ]] || fail "BOM put before the last module .pom ($first_bom <= $last_nonbom_pom)"
+bom_last_nonpom="$(grep -n 'bom/' "$FAKE_S3_DIR/.log" | grep -v '\.pom$' | tail -n 1 | cut -d: -f1)"
+bom_first_pom="$(grep -n 'bom/.*\.pom$' "$FAKE_S3_DIR/.log" | head -n 1 | cut -d: -f1)"
+[[ "$bom_first_pom" -gt "$bom_last_nonpom" ]] || fail "a BOM .pom was put before the other BOM files"
+grep -q 'maven-metadata' "$FAKE_S3_DIR/.log" && fail "maven-metadata put by upload"
+(cd "$FAKE_S3_DIR/$R2_BUCKET" && find . -type f | sort) > "$tmp/bucket-jobs4.txt"
+ok "parallel upload (4 jobs): every .pom last of its version, modules' .pom after all module files, BOMs after every module .pom"
+
+# ---- 12. failure isolation: one failing file stops before any .pom or BOM put; a second run resumes
+reset_bucket
+FAKE_FAIL_KEY='core-b-1.1.0.module' UPLOAD_JOBS=4 "$scripts/upload.sh" "$stg4" "$tmp/v7.tsv" > "$tmp/out.txt" 2>&1 && fail "upload with a failing file should fail"
+grep -q '::error::put-object failed for .*core-b-1.1.0.module' "$tmp/out.txt" || fail "worker error not in log: $(cat "$tmp/out.txt")"
+grep -q '\.pom$' "$FAKE_S3_DIR/.log" && fail "a .pom was put after a failure"
+grep -q 'bom/' "$FAKE_S3_DIR/.log" && fail "BOM put after a failure"
+grep -q 'put .*core-a/1.0.0/core-a-1.0.0.aar$' "$FAKE_S3_DIR/.log" || fail "other files should still be uploaded in the failing phase"
+UPLOAD_JOBS=4 "$scripts/upload.sh" "$stg4" "$tmp/v7.tsv" > "$tmp/out.txt" 2>&1 || fail "resume failed: $(cat "$tmp/out.txt")"
+grep -q 'Resuming partial upload' "$tmp/out.txt" || fail "no resume message"
+(cd "$FAKE_S3_DIR/$R2_BUCKET" && find . -type f | sort) > "$tmp/bucket-resumed.txt"
+cmp -s "$tmp/bucket-jobs4.txt" "$tmp/bucket-resumed.txt" || fail "bucket after resume differs"
+ok "failure isolation: no .pom or BOM put after a failed file, second run completes"
+
+# ---- 13. UPLOAD_JOBS=1 is serial and gives the same bucket; invalid values are rejected
+reset_bucket
+UPLOAD_JOBS=1 "$scripts/upload.sh" "$stg4" "$tmp/v7.tsv" > /dev/null 2>&1 || fail "serial upload"
+(cd "$FAKE_S3_DIR/$R2_BUCKET" && find . -type f | sort) > "$tmp/bucket-jobs1.txt"
+cmp -s "$tmp/bucket-jobs4.txt" "$tmp/bucket-jobs1.txt" || fail "serial bucket differs"
+for bad in 0 33 abc -1 ''; do
+  rm -f "$FAKE_S3_DIR/.log"
+  UPLOAD_JOBS="$bad" "$scripts/upload.sh" "$stg4" "$tmp/v7.tsv" > "$tmp/out.txt" 2>&1 && fail "UPLOAD_JOBS='$bad' should be rejected (upload)"
+  if [[ -n "$bad" ]]; then
+    grep -q '::error::UPLOAD_JOBS must be an integer from 1 to 32' "$tmp/out.txt" || fail "message for '$bad': $(cat "$tmp/out.txt")"
+    UPLOAD_JOBS="$bad" "$scripts/regenerate_metadata.sh" core-a > /dev/null 2>&1 && fail "UPLOAD_JOBS='$bad' should be rejected (metadata)"
+    UPLOAD_JOBS="$bad" "$scripts/discover_and_check.sh" "$stg4" "$tmp/v8.tsv" > /dev/null 2>&1 && fail "UPLOAD_JOBS='$bad' should be rejected (discover)"
+  fi
+done
+[[ ! -f "$FAKE_S3_DIR/.log" ]] || fail "puts happened with invalid UPLOAD_JOBS"
+ok "UPLOAD_JOBS=1 gives the same bucket; 0, 33, abc, -1 are rejected before anything is put"
+
+# ---- 14. metadata from one listing per artifact, many artifacts in parallel
+reset_bucket
+for v in 1.2.0 1.10.0 1.9.0 2.0.0-rc1; do seed_bucket platform-core "$v"; done
+mkdir -p "$FAKE_S3_DIR/$R2_BUCKET/$G/platform-core/1.11.0"                # partial: no pom
+echo x > "$FAKE_S3_DIR/$R2_BUCKET/$G/platform-core/1.11.0/platform-core-1.11.0.aar"
+echo x > "$FAKE_S3_DIR/$R2_BUCKET/$G/platform-core/1.12.0-other.txt"       # file at version level without a dir
+mkdir -p "$FAKE_S3_DIR/$R2_BUCKET/$G/platform-core/1.13.0"
+echo x > "$FAKE_S3_DIR/$R2_BUCKET/$G/platform-core/1.13.0/other-1.13.0.pom" # pom of another name: ignored
+seed_bucket platform-core-test 9.9.9                                       # prefix of the name: must not leak
+seed_bucket platform-core-test 0.0.1
+for i in $(seq 1 12); do seed_bucket "many-$i" "1.0.$i"; seed_bucket "many-$i" "1.0.10"; done
+many=""
+for i in $(seq 1 12); do many="$many many-$i"; done
+# shellcheck disable=SC2086
+UPLOAD_JOBS=5 "$scripts/regenerate_metadata.sh" platform-core platform-core-test $many > "$tmp/out.txt" 2>&1 || fail "metadata: $(cat "$tmp/out.txt")"
+m="$FAKE_S3_DIR/$R2_BUCKET/$G/platform-core/maven-metadata.xml"
+[[ "$(sed -n 's|.*<version>\(.*\)</version>.*|\1|p' "$m" | tr '\n' ' ')" == "1.2.0 1.9.0 1.10.0 2.0.0-rc1 " ]] || fail "platform-core versions: $(cat "$m")"
+mt="$FAKE_S3_DIR/$R2_BUCKET/$G/platform-core-test/maven-metadata.xml"
+[[ "$(sed -n 's|.*<version>\(.*\)</version>.*|\1|p' "$mt" | tr '\n' ' ')" == "0.0.1 9.9.9 " ]] || fail "platform-core-test versions: $(cat "$mt")"
+for i in $(seq 1 12); do
+  mm="$FAKE_S3_DIR/$R2_BUCKET/$G/many-$i/maven-metadata.xml"
+  [[ -f "$mm" ]] || fail "many-$i metadata missing"
+  grep -q "<artifactId>many-$i</artifactId>" "$mm" || fail "many-$i artifactId"
+  for ext in md5 sha1 sha256 sha512; do
+    [[ "$(cat "$mm.$ext")" == "$(openssl dgst "-$ext" -r "$mm" | cut -d' ' -f1)" ]] || fail "many-$i checksum $ext"
+  done
+done
+[[ "$(grep -c 'maven-metadata.xml updated for' "$tmp/out.txt")" == 14 ]] || fail "log lines: $(cat "$tmp/out.txt")"
+# an artifact without versions: warning, nothing written, run still succeeds; a failing list fails the run
+"$scripts/regenerate_metadata.sh" nothing-here > "$tmp/out.txt" 2>&1 || fail "no versions should not fail"
+grep -q '::warning::No published versions found for nothing-here' "$tmp/out.txt" || fail "warning missing"
+assert_no_file "$G/nothing-here/maven-metadata.xml"
+ok "metadata: single listing, partial/foreign poms ignored, sort -V, prefix-named artifact does not leak, 14 artifacts in parallel"
+
+# ---- 15. parallel immutability check names exactly the published version
+reset_bucket
+seed_bucket core-b 1.1.0
+UPLOAD_JOBS=4 "$scripts/discover_and_check.sh" "$stg4" "$tmp/v9.tsv" > "$tmp/out.txt" 2>&1 && fail "published version should be rejected"
+grep -q '  - core-b 1.1.0$' "$tmp/out.txt" || fail "published version not named: $(cat "$tmp/out.txt")"
+[[ "$(grep -c '^  - ' "$tmp/out.txt")" == 1 ]] || fail "other versions named: $(cat "$tmp/out.txt")"
+seed_bucket core-a 1.0.0
+UPLOAD_JOBS=4 "$scripts/discover_and_check.sh" "$stg4" "$tmp/v9.tsv" > "$tmp/out.txt" 2>&1 && fail "two published versions should be rejected"
+[[ "$(grep '^  - ' "$tmp/out.txt" | tr '\n' '|')" == "  - core-a 1.0.0|  - core-b 1.1.0|" ]] || fail "published list/order: $(cat "$tmp/out.txt")"
+# dry-run: an unexpected HTTP code in any worker fails the script
+PUBLIC_URL="http://127.0.0.1:1" DRY_RUN=true UPLOAD_JOBS=4 "$scripts/discover_and_check.sh" "$stg4" "$tmp/v9.tsv" > "$tmp/out.txt" 2>&1 && fail "unexpected HTTP code should fail"
+grep -q '::error::Unexpected HTTP 000' "$tmp/out.txt" || fail "http error: $(cat "$tmp/out.txt")"
+ok "parallel immutability check: exact published versions named, unexpected dry-run code fails"
+
 echo "All $pass test groups passed"
