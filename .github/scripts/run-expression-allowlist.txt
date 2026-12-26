@@ -1,0 +1,3 @@
+# Known action steps that still use ${{ }} inside run (format: <path>|<step name>).
+# check_actions.rb fails on any other one and on entries that are no longer needed.
+# Empty today: no action has a violation.

@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  pull_request:
+    types: [ opened, synchronize, reopened, ready_for_review ]
+  push:
+    branches: [ master ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  shellcheck:
+    name: Shellcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run shellcheck
+        shell: bash
+        run: bash .github/scripts/run_shellcheck.sh
+
+  tests:
+    name: Offline tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run offline tests
+        shell: bash
+        run: bash .github/scripts/run_offline_tests.sh
+
+  actions-yaml:
+    name: Actions and workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check action.yml files
+        shell: bash
+        run: ruby .github/scripts/check_actions.rb
+      # Uses the actionlint action of this repo: pinned version and SHA-256 checked download.
+      - name: Lint workflows
+        uses: ./actionlint
+
+  status:
+    name: Status
+    needs: [ shellcheck, tests, actions-yaml ]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: always()
+    permissions: {}
+    steps:
+      - name: Check dependencies status
+        shell: bash
+        env:
+          SHELLCHECK_RESULT: ${{ needs.shellcheck.result }}
+          TESTS_RESULT: ${{ needs.tests.result }}
+          ACTIONS_YAML_RESULT: ${{ needs.actions-yaml.result }}
+        run: |
+          set -euo pipefail
+          echo "Shellcheck: $SHELLCHECK_RESULT"
+          echo "Offline tests: $TESTS_RESULT"
+          echo "Actions and workflows: $ACTIONS_YAML_RESULT"
+          for result in "$SHELLCHECK_RESULT" "$TESTS_RESULT" "$ACTIONS_YAML_RESULT"; do
+            if [[ "$result" != "success" ]]; then
+              echo "::error::One or more jobs did not succeed"
+              exit 1
+            fi
+          done

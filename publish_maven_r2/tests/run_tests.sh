@@ -72,14 +72,14 @@ ok "upload: headers, pom last, BOM last, staging metadata not uploaded"
 
 # ---- 3. immutability
 if "$scripts/discover_and_check.sh" "$stg" "$tmp/v2.tsv" > "$tmp/out.txt" 2>&1; then fail "republish should fail"; fi
-grep -q 'already published' "$tmp/out.txt" && grep -q 'platform-core 1.0.0' "$tmp/out.txt" || fail "message: $(cat "$tmp/out.txt")"
+{ grep -q 'already published' "$tmp/out.txt" && grep -q 'platform-core 1.0.0' "$tmp/out.txt"; } || fail "message: $(cat "$tmp/out.txt")"
 ok "already published version is rejected before uploading"
 
 # ---- 4. metadata
 "$scripts/regenerate_metadata.sh" platform-core platform-bom > /dev/null
 m="$FAKE_S3_DIR/$R2_BUCKET/$G/platform-core/maven-metadata.xml"
 [[ "$(sed -n 's|.*<version>\(.*\)</version>.*|\1|p' "$m" | tr '\n' ' ')" == "0.9.0 0.10.0 1.0.0 " ]] || fail "versions: $(cat "$m")"
-grep -q '<latest>1.0.0</latest>' "$m" && grep -q '<release>1.0.0</release>' "$m" || fail "latest/release"
+{ grep -q '<latest>1.0.0</latest>' "$m" && grep -q '<release>1.0.0</release>' "$m"; } || fail "latest/release"
 grep -qE '<lastUpdated>[0-9]{14}</lastUpdated>' "$m" || fail "lastUpdated"
 grep -q '<groupId>com.raxdenstudios</groupId>' "$m" || fail "groupId"
 for ext in md5 sha1 sha256 sha512; do
@@ -148,6 +148,7 @@ assert_no_file "$G/platform-core/maven-metadata.xml"
 grep -q 'failed: 0' "$tmp/out1.txt" || fail "backfill counts: $(tail -3 "$tmp/out1.txt")"
 SUMMARY_FILE="$tmp/summary.md" ARTIFACTS_FILE="$tmp/arts.txt" "$backfill" > "$tmp/out2.txt" 2>&1 || fail "backfill 2nd"
 grep -qE 'versions already complete: 2, files uploaded: 0, skipped: 0, failed: 0' "$tmp/out2.txt" || fail "not idempotent: $(tail -3 "$tmp/out2.txt")"
+# shellcheck disable=SC2046 # arts.txt holds artifact names separated by spaces: split on purpose
 "$scripts/regenerate_metadata.sh" $(cat "$tmp/arts.txt") > /dev/null
 assert_file "$G/platform-core/maven-metadata.xml.sha256"
 # corrupt sha1 at the source -> fails, pom not uploaded
