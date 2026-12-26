@@ -9,6 +9,7 @@
 #   ACCOUNT_ID
 #   AWS_ACCESS_KEY_ID
 #   AWS_SECRET_ACCESS_KEY
+#   UPLOAD_JOBS
 #   GITHUB_OUTPUT (set by the runner)
 #   RUNNER_TEMP (set by the runner)
 
@@ -21,7 +22,9 @@ set -euo pipefail
 : "${ACCOUNT_ID?ACCOUNT_ID is required}"
 : "${AWS_ACCESS_KEY_ID?AWS_ACCESS_KEY_ID is required}"
 : "${AWS_SECRET_ACCESS_KEY?AWS_SECRET_ACCESS_KEY is required}"
+: "${UPLOAD_JOBS?UPLOAD_JOBS is required}"
 
+export UPLOAD_JOBS
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 PUBLIC_URL="${PUBLIC_URL%/}"
