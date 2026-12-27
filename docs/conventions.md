@@ -67,7 +67,7 @@ Shell scripts start with `set -euo pipefail`, so an error stops the step. Short 
 ## Check workflows with actionlint
 
 - Run [`actionlint`](../actionlint/README.md) on every workflow change.
-- To update the actionlint version, change `ACTIONLINT_VERSION` and `ACTIONLINT_SHA256` together in `actionlint/action.yml`.
+- To update the actionlint version, change `ACTIONLINT_VERSION`, `ACTIONLINT_SHA256_LINUX_AMD64` and `ACTIONLINT_SHA256_DARWIN_ARM64` together in `actionlint/action.yml`.
 
 ## Keep version tags in commit order
 

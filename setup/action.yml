@@ -57,8 +57,9 @@ runs:
   steps:
 
     # Runs first so the multi-GB Gradle caches restored below (and saved in the post step) fit.
+    # Never on a self-hosted runner: it deletes system folders with sudo on a machine that is not thrown away.
     - name: Free disk space
-      if: inputs.free-disk-space == 'true'
+      if: inputs.free-disk-space == 'true' && runner.environment != 'self-hosted'
       shell: bash
       run: bash "$GITHUB_ACTION_PATH/scripts/free_disk_space.sh"
 
@@ -71,15 +72,16 @@ runs:
     # Before any Gradle invocation. Exact key only (no restore-keys): build-logic outputs built from
     # different sources are of no use. Read-only runs restore only; the others restore and, being
     # actions/cache, save in the post step when the key was a miss.
+    # Skipped on a self-hosted runner: the Gradle home on the machine replaces this network transfer.
     - name: Restore build-logic outputs (read-only)
-      if: inputs.build-logic-cache-path != '' && (inputs.gradle-cache-read-only == 'true' || (inputs.gradle-cache-read-only == '' && github.ref_name != github.event.repository.default_branch))
+      if: inputs.build-logic-cache-path != '' && (inputs.gradle-cache-read-only == 'true' || (inputs.gradle-cache-read-only == '' && github.ref_name != github.event.repository.default_branch)) && runner.environment != 'self-hosted'
       uses: actions/cache/restore@v6
       with:
         path: ${{ inputs.build-logic-cache-path }}
         key: build-logic-v1-${{ runner.os }}-${{ hashFiles('build-logic/**/*.kts', 'build-logic/**/src/**', 'build-logic/**/*.properties', '!build-logic/**/build/**', 'gradle/libraries.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle.properties') }}
 
     - name: Restore and save build-logic outputs
-      if: inputs.build-logic-cache-path != '' && !(inputs.gradle-cache-read-only == 'true' || (inputs.gradle-cache-read-only == '' && github.ref_name != github.event.repository.default_branch))
+      if: inputs.build-logic-cache-path != '' && !(inputs.gradle-cache-read-only == 'true' || (inputs.gradle-cache-read-only == '' && github.ref_name != github.event.repository.default_branch)) && runner.environment != 'self-hosted'
       uses: actions/cache@v6
       with:
         path: ${{ inputs.build-logic-cache-path }}
@@ -88,8 +90,9 @@ runs:
     # Jars are versioned files, so an older set is still useful: restore-keys falls back to the newest
     # entry and a superset is harmless. Read-only runs restore only; the others restore and, being
     # actions/cache, save in the post step when the key was a miss.
+    # Skipped on a self-hosted runner: ~/.m2 stays on the machine between jobs.
     - name: Restore Robolectric jars (read-only)
-      if: inputs.robolectric-cache == 'true' && (inputs.gradle-cache-read-only == 'true' || (inputs.gradle-cache-read-only == '' && github.ref_name != github.event.repository.default_branch))
+      if: inputs.robolectric-cache == 'true' && (inputs.gradle-cache-read-only == 'true' || (inputs.gradle-cache-read-only == '' && github.ref_name != github.event.repository.default_branch)) && runner.environment != 'self-hosted'
       uses: actions/cache/restore@v6
       with:
         path: ~/.m2/repository/org/robolectric
@@ -98,7 +101,7 @@ runs:
           robolectric-v1-${{ runner.os }}-
 
     - name: Restore and save Robolectric jars
-      if: inputs.robolectric-cache == 'true' && !(inputs.gradle-cache-read-only == 'true' || (inputs.gradle-cache-read-only == '' && github.ref_name != github.event.repository.default_branch))
+      if: inputs.robolectric-cache == 'true' && !(inputs.gradle-cache-read-only == 'true' || (inputs.gradle-cache-read-only == '' && github.ref_name != github.event.repository.default_branch)) && runner.environment != 'self-hosted'
       uses: actions/cache@v6
       with:
         path: ~/.m2/repository/org/robolectric
@@ -106,10 +109,11 @@ runs:
         restore-keys: |
           robolectric-v1-${{ runner.os }}-
 
+    # On a self-hosted runner the Gradle home persists on the machine, so the Actions cache is turned off.
     - name: Setup Gradle
       uses: gradle/actions/setup-gradle@v5
       with:
-        cache-disabled: ${{ inputs.gradle-cache != 'true' }}
+        cache-disabled: ${{ inputs.gradle-cache != 'true' || runner.environment == 'self-hosted' }}
         gradle-home-cache-cleanup: ${{ inputs.gradle-cache-cleanup == 'true' }}
         cache-read-only: ${{ inputs.gradle-cache-read-only != '' && inputs.gradle-cache-read-only == 'true' || (inputs.gradle-cache-read-only == '' && github.ref_name != github.event.repository.default_branch) }}
         cache-encryption-key: ${{ inputs.gradle-encryption-key }}

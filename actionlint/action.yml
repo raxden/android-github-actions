@@ -1,11 +1,12 @@
 name: Actionlint
 description: >-
-  Lints GitHub Actions workflows with a pinned actionlint release (linux amd64), no Gradle.
+  Lints GitHub Actions workflows with a pinned actionlint release (Linux x86_64 or macOS arm64), no Gradle.
   The tarball is verified against a SHA-256 hard-coded below before it is extracted or run.
   Bump procedure: pick the new tag from https://github.com/rhysd/actionlint/releases, copy the
-  linux_amd64 line from its actionlint_<version>_checksums.txt asset, and update both
-  ACTIONLINT_VERSION and ACTIONLINT_SHA256 together. shellcheck (preinstalled on ubuntu-latest)
-  is used automatically by actionlint.
+  linux_amd64 and darwin_arm64 lines from its actionlint_<version>_checksums.txt asset, and update
+  ACTIONLINT_VERSION, ACTIONLINT_SHA256_LINUX_AMD64 and ACTIONLINT_SHA256_DARWIN_ARM64 together.
+  actionlint uses shellcheck when it is on the PATH (preinstalled on ubuntu-latest; install it on a
+  self-hosted runner).
 
 inputs:
   files:
@@ -23,10 +24,11 @@ runs:
     - name: Run actionlint
       shell: bash
       env:
-        # Bump both together. Checksum source:
+        # Bump all three together. Checksum source:
         # https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_checksums.txt
         ACTIONLINT_VERSION: "1.7.12"
-        ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+        ACTIONLINT_SHA256_LINUX_AMD64: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+        ACTIONLINT_SHA256_DARWIN_ARM64: "aba9ced2dee8d27fecca3dc7feb1a7f9a52caefa1eb46f3271ea66b6e0e6953f"
         INPUT_FILES: ${{ inputs.files }}
         INPUT_ARGS: ${{ inputs.args }}
       run: bash "$GITHUB_ACTION_PATH/scripts/run_actionlint.sh"
