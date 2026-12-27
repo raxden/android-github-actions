@@ -1,6 +1,6 @@
 # `actionlint`
 
-Downloads a fixed actionlint release for Linux, checks its SHA-256 hash, and lints your workflows. It does not use Gradle.
+Downloads a fixed actionlint release for Linux x86_64 or macOS arm64, checks its SHA-256 hash, and lints your workflows. It does not use Gradle.
 
 ## Inputs
 
@@ -19,8 +19,9 @@ None.
 
 ## Notes
 
-- The version and the hash are fixed in the action. To update, change `ACTIONLINT_VERSION` and `ACTIONLINT_SHA256` together in `actionlint/action.yml`.
-- `shellcheck` is on `ubuntu-latest`. actionlint uses it for `run:` scripts.
+- The version and the two hashes are fixed in the action. To update, change `ACTIONLINT_VERSION`, `ACTIONLINT_SHA256_LINUX_AMD64` and `ACTIONLINT_SHA256_DARWIN_ARM64` together in `actionlint/action.yml`.
+- Other platforms fail with an error.
+- actionlint uses `shellcheck` for `run:` scripts. It is on `ubuntu-latest`. On a self-hosted runner, install it: without it, those checks are skipped with no error.
 - Needs a checkout of the repository.
 
 ## Example
