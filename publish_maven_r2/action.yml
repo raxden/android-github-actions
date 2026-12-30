@@ -16,6 +16,11 @@ inputs:
     required: false
     default: 'build/staging-repo'
 
+  staging-check:
+    description: 'Optional bash script (path relative to the workspace) that checks the staging repo after the build and before anything is checked or uploaded, also with dry-run. It gets STAGING_DIR and MODULES as env vars. A missing file or a non-zero exit fails the action'
+    required: false
+    default: ''
+
   public-url:
     description: 'Public base URL of the repo, used by dry-run checks and the final verification'
     required: false
@@ -107,6 +112,15 @@ runs:
         INPUT_GRADLE_ARGS: ${{ inputs.gradle-args }}
         TASKS: ${{ steps.prepare.outputs.tasks }}
       run: bash "$GITHUB_ACTION_PATH/scripts/build_staging.sh"
+
+    - name: Check the staging repo
+      if: steps.prepare.outputs.skip != 'true' && inputs.staging-check != ''
+      shell: bash
+      env:
+        STAGING_CHECK: ${{ inputs.staging-check }}
+        STAGING_DIR: ${{ inputs.staging-dir }}
+        MODULES: ${{ inputs.modules }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/check_staging.sh"
 
     - name: Discover versions and check immutability
       id: discover

@@ -329,4 +329,35 @@ PUBLIC_URL="http://127.0.0.1:1" DRY_RUN=true UPLOAD_JOBS=4 "$scripts/discover_an
 grep -q '::error::Unexpected HTTP 000' "$tmp/out.txt" || fail "http error: $(cat "$tmp/out.txt")"
 ok "parallel immutability check: exact published versions named, unexpected dry-run code fails"
 
+# ---- 16. staging check: wiring of the step, then the script itself
+action="$here/../action.yml"
+step="$(awk '/^    - name: /{ on = ($0 == "    - name: Check the staging repo") } on' "$action")"
+grep -qF "if: steps.prepare.outputs.skip != 'true' && inputs.staging-check != ''" <<< "$step" || fail "step must not run with skip=true or an empty input: $step"
+# shellcheck disable=SC2016 # the literal text of action.yml
+grep -qF 'run: bash "$GITHUB_ACTION_PATH/scripts/check_staging.sh"' <<< "$step" || fail "step must run check_staging.sh: $step"
+order="$(sed -n 's/^    - name: //p' "$action" | grep -xE 'Build signed staging repo|Check the staging repo|Discover versions and check immutability|Upload to R2' | tr '\n' '|')"
+[[ "$order" == "Build signed staging repo|Check the staging repo|Discover versions and check immutability|Upload to R2|" ]] || fail "step order: $order"
+# nothing to publish: validate_inputs sets the skip=true that the condition reads
+INPUT_MODULES='[]' INPUT_BOM_MODULE=:bom INPUT_DRY_RUN=true INPUT_BUCKET='' INPUT_ACCOUNT_ID='' INPUT_ACCESS_KEY_ID='' \
+  INPUT_SECRET_ACCESS_KEY='' GITHUB_OUTPUT="$tmp/output" "$scripts/validate_inputs.sh" > /dev/null
+grep -qx 'skip=true' "$tmp/output" || fail "empty modules must set skip=true"
+
+mkdir -p "$tmp/ws/ci scripts"
+cat > "$tmp/ws/ci scripts/pass.sh" << 'CHECK'
+echo "checked $STAGING_DIR $MODULES"
+CHECK
+echo 'exit 3' > "$tmp/ws/ci scripts/fail.sh"
+run_check() { # <script> : from the fake workspace, output in out.txt
+  (cd "$tmp/ws" && STAGING_CHECK="$1" STAGING_DIR=build/staging-repo MODULES='[":a"]' bash "$scripts/check_staging.sh") > "$tmp/out.txt" 2>&1
+}
+run_check 'ci scripts/pass.sh' || fail "passing check: $(cat "$tmp/out.txt")"
+grep -qxF 'checked build/staging-repo [":a"]' "$tmp/out.txt" || fail "check env: $(cat "$tmp/out.txt")"
+run_check 'ci scripts/fail.sh' && fail "failing check should fail"
+grep -q '::error::Staging check failed: ci scripts/fail.sh' "$tmp/out.txt" || fail "failure message: $(cat "$tmp/out.txt")"
+run_check 'ci scripts/missing.sh' && fail "missing script should fail"
+grep -q '::error::staging-check script not found: ci scripts/missing.sh' "$tmp/out.txt" || fail "missing message: $(cat "$tmp/out.txt")"
+run_check 'ci scripts' && fail "a directory should fail"
+run_check '' && fail "empty STAGING_CHECK should fail in the script (the step condition handles the empty input)"
+ok "staging check: runs between build and upload only when set and not skipped; pass, fail and missing script"
+
 echo "All $pass test groups passed"
