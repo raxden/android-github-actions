@@ -360,4 +360,79 @@ run_check 'ci scripts' && fail "a directory should fail"
 run_check '' && fail "empty STAGING_CHECK should fail in the script (the step condition handles the empty input)"
 ok "staging check: runs between build and upload only when set and not skipped; pass, fail and missing script"
 
+# ---- 17. KMP check: wiring of the step, then the script itself
+step="$(awk '/^    - name: /{ on = ($0 == "    - name: Check the iOS artifacts of KMP modules") } on' "$action")"
+grep -qxF "      if: steps.prepare.outputs.skip != 'true'" <<< "$step" || fail "step must run always but with skip=true, dry-run included: $step"
+# shellcheck disable=SC2016 # the literal text of action.yml
+grep -qF 'run: bash "$GITHUB_ACTION_PATH/scripts/check_kmp.sh"' <<< "$step" || fail "step must run check_kmp.sh: $step"
+order="$(sed -n 's/^    - name: //p' "$action" | grep -xE 'Build signed staging repo|Check the iOS artifacts of KMP modules|Discover versions and check immutability|Upload to R2' | tr '\n' '|')"
+[[ "$order" == "Build signed staging repo|Check the iOS artifacts of KMP modules|Discover versions and check immutability|Upload to R2|" ]] || fail "step order: $order"
+
+kmp="$tmp/kmp"
+good="$tmp/kmp-good"
+mkdir -p "$kmp/platform/core/src/commonMain" "$kmp/platform/ui/src/main" "$kmp/bom"
+# A complete KMP publication of platform-core 1.2.0
+root="$good/$G/platform-core/1.2.0"
+mkdir -p "$root"
+variants='[]'
+for pair in iosarm64:ios_arm64 iossimulatorarm64:ios_simulator_arm64; do
+  name="platform-core-${pair%%:*}"
+  mkdir -p "$good/$G/$name/1.2.0"
+  for ext in pom module klib; do echo x > "$good/$G/$name/1.2.0/$name-1.2.0.$ext"; done
+  variants="$(jq -c --arg n "$name" --arg t "${pair##*:}" '. + [{attributes: {"org.jetbrains.kotlin.native.target": $t, "org.gradle.usage": "kotlin-api"}, "available-at": {module: $n, version: "1.2.0"}}]' <<< "$variants")"
+done
+jq -n --argjson v "$variants" '{variants: $v}' > "$root/platform-core-1.2.0.module"
+
+reset_staging() { rm -rf "$kmp/build"; mkdir -p "$kmp/build"; cp -R "$good" "$kmp/build/staging-repo"; }
+run_kmp() { # <prefix> <staging-check> <modules> : from the fake workspace, output in out.txt
+  (cd "$kmp" && ARTIFACT_PREFIX="$1" STAGING_CHECK="$2" MODULES="$3" STAGING_DIR=build/staging-repo bash "$scripts/check_kmp.sh") > "$tmp/out.txt" 2>&1
+}
+all='[":platform:core",":platform:ui",":bom"]'
+
+reset_staging
+run_kmp platform- '' "$all" || fail "complete artifacts: $(cat "$tmp/out.txt")"
+grep -qx 'KMP modules with complete iOS artifacts: 1' "$tmp/out.txt" || fail "count: $(cat "$tmp/out.txt")"
+run_kmp platform- own.sh "$all" || fail "prefix with staging-check: $(cat "$tmp/out.txt")"
+grep -qx 'KMP modules with complete iOS artifacts: 1' "$tmp/out.txt" || fail "count with staging-check: $(cat "$tmp/out.txt")"
+ok "kmp check: complete artifacts pass"
+
+reset_staging
+rm -r "$kmp/build/staging-repo/$G/platform-core-iosarm64"
+run_kmp platform- '' "$all" && fail "missing iosarm64 should fail"
+for ext in pom module klib; do
+  grep -qF "missing platform-core-iosarm64-1.2.0.$ext" "$tmp/out.txt" || fail "iosarm64 $ext: $(cat "$tmp/out.txt")"
+done
+run_kmp platform- own.sh "$all" && fail "a prefix must check even with staging-check"
+ok "kmp check: missing iosarm64 fails"
+
+reset_staging
+rm "$kmp/build/staging-repo/$G/platform-core-iossimulatorarm64/1.2.0/platform-core-iossimulatorarm64-1.2.0.klib"
+run_kmp platform- '' "$all" && fail "missing klib should fail"
+grep -qF 'missing platform-core-iossimulatorarm64-1.2.0.klib' "$tmp/out.txt" || fail "klib: $(cat "$tmp/out.txt")"
+ok "kmp check: missing iossimulatorarm64 klib fails"
+
+reset_staging
+jq '.variants |= map(select(.attributes["org.jetbrains.kotlin.native.target"] != "ios_arm64"))' \
+  "$good/$G/platform-core/1.2.0/platform-core-1.2.0.module" > "$kmp/build/staging-repo/$G/platform-core/1.2.0/platform-core-1.2.0.module"
+run_kmp platform- '' "$all" && fail "unlisted variant should fail"
+grep -qF 'does not list the ios_arm64 variant of platform-core-iosarm64' "$tmp/out.txt" || fail "variant: $(cat "$tmp/out.txt")"
+ok "kmp check: variant not listed in the root .module fails"
+
+reset_staging
+run_kmp '' '' "$all" && fail "empty prefix with a KMP module should fail"
+grep -qF '::error:::platform:core is a Kotlin Multiplatform module: set the artifact-prefix input' "$tmp/out.txt" || fail "prefix message: $(cat "$tmp/out.txt")"
+grep -q 'complete iOS artifacts' "$tmp/out.txt" && fail "must not report success"
+run_kmp commons- '' "$all" && fail "wrong prefix should fail"
+ok "kmp check: empty or wrong prefix with a KMP module fails"
+
+run_kmp '' '' '[":platform:ui",":bom"]' || fail "no KMP module, no prefix: $(cat "$tmp/out.txt")"
+grep -qx 'KMP modules with complete iOS artifacts: 0' "$tmp/out.txt" || fail "zero count: $(cat "$tmp/out.txt")"
+run_kmp platform- '' '[":platform:ui",":bom"]' || fail "no KMP module with prefix: $(cat "$tmp/out.txt")"
+ok "kmp check: no KMP module passes without a prefix"
+
+rm -rf "$kmp/build"   # even with nothing complete staged, the old caller's script decides
+run_kmp '' .github/scripts/check_kmp_publication.sh "$all" || fail "old caller must not fail: $(cat "$tmp/out.txt")"
+grep -q 'left to staging-check' "$tmp/out.txt" || fail "compat message: $(cat "$tmp/out.txt")"
+ok "kmp check: staging-check without prefix leaves the check to the caller (backward compatible)"
+
 echo "All $pass test groups passed"

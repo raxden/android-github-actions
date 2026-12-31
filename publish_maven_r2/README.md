@@ -10,6 +10,7 @@ Signs Gradle modules and publishes them to the Maven repo on Cloudflare R2. The 
 | `bom-module` | no | `:bom` | Gradle path of the BOM. Its artifact must be named `bom` or `*-bom`. It is staged and uploaded last. |
 | `staging-dir` | no | `build/staging-repo` | Local Maven repo (named `staging` in the libraries). Deleted before each run. |
 | `staging-check` | no | - | Bash script of the calling repository that checks the staging repo. See [Staging check](#staging-check). |
+| `artifact-prefix` | no | - | Prefix of the artifact ids, such as `platform-`. Required when a module is Kotlin Multiplatform. See [Kotlin Multiplatform check](#kotlin-multiplatform-check). |
 | `public-url` | no | `https://maven.raxdenstudios.com` | Public URL, used by dry-run checks and the final check. |
 | `dry-run` | no | `false` | `true`: upload nothing and need no R2 credentials. |
 | `bucket` | no | - | R2 bucket name. Required unless `dry-run`. |
@@ -26,12 +27,37 @@ The signing values are sent to the Gradle step only, as `SIGNING_KEY`, `SIGNING_
 
 ## Staging check
 
-Set `staging-check` to check the built artifacts, for example that no artifact is missing. It is a bash script of the calling repository, with a path relative to the workspace.
+Set `staging-check` to run your own checks of the built artifacts. The iOS artifacts of KMP modules need no script: see [Kotlin Multiplatform check](#kotlin-multiplatform-check). It is a bash script of the calling repository, with a path relative to the workspace.
 
 - It runs after the build and before any check or upload, also with `dry-run`.
 - It gets two env vars: `STAGING_DIR` (the staging repo) and `MODULES` (the `modules` input).
 - The run stops if the script exits with a non-zero code, or if the file does not exist.
 - Without the input, or with nothing to publish, this step does not run.
+
+## Kotlin Multiplatform check
+
+A module is Kotlin Multiplatform (KMP) when it has a `src/commonMain` folder. A machine that cannot build iOS publishes such a module without its iOS artifacts, with only a warning, and a published version never changes. So the action checks the staging repo itself, after the build and before any check or upload, also with `dry-run`. The calling repository needs no script.
+
+The artifact id of a module is `artifact-prefix` and the folder name of the module: with `platform-`, `:platform:core` is `platform-core`. For each KMP module and for `iosarm64` and `iossimulatorarm64`, the run fails when:
+
+- the iOS artifact (for example `platform-core-iosarm64`) has no `.pom`, `.module` or `.klib` file, or
+- the `.module` file of the main artifact does not list the variant of that target.
+
+| `artifact-prefix` | `staging-check` | With a KMP module |
+| --- | --- | --- |
+| set | any | The action checks it. |
+| empty | empty | The run fails: set `artifact-prefix`. |
+| empty | set | The action skips its check. The `staging-check` script must do it. |
+
+The last row keeps callers that still have their own script working. With no KMP module, `artifact-prefix` is not needed.
+
+The log ends with `KMP modules with complete iOS artifacts: N`. The module folder must follow the Gradle path (`:platform:core` in `platform/core`), from the workspace root.
+
+To run the check on your machine, publish to the staging folder first. Then, from the library repository:
+
+```bash
+MODULES='[":platform:core"]' ARTIFACT_PREFIX=platform- bash <path to this repo>/publish_maven_r2/scripts/check_kmp.sh
+```
 
 ## Outputs
 
@@ -52,7 +78,7 @@ Set `staging-check` to check the built artifacts, for example that no artifact i
 ## How it works
 
 1. It runs `./gradlew <module>:publishAllPublicationsToStagingRepository` for all modules (BOM last).
-2. If `staging-check` is set, it runs that script. A failure stops the run.
+2. It checks the iOS artifacts of the KMP modules. Then, if `staging-check` is set, it runs that script. A failure stops the run.
 3. It finds `com/raxdenstudios/<artifact>/<version>/` in the staging repo. A file outside `com/raxdenstudios/` stops the run.
 4. Before any upload, it checks (in parallel) that no version exists yet. A version exists when its `.pom` is in the bucket. If one does, the run fails with `Version already published`. To publish again, raise the version.
 5. It uploads with `put-object --if-none-match '*'`, so the server refuses overwrites. Files go in parallel (`upload-jobs`), in four phases. A phase starts only when the one before had no failure:
@@ -97,6 +123,7 @@ Cloudflare must follow the origin `Cache-Control` for the host. It must not cach
     signing-key: ${{ secrets.SIGNING_KEY }}
     signing-key-id: ${{ secrets.SIGNING_KEY_ID }}
     signing-password: ${{ secrets.SIGNING_PASSWORD }}
+    artifact-prefix: platform-
 ```
 
 Check on a pull request, without R2 credentials:
@@ -106,6 +133,7 @@ Check on a pull request, without R2 credentials:
   with:
     modules: '[":platform:featureflag",":bom"]'
     dry-run: 'true'
+    artifact-prefix: platform-
     signing-key: ${{ secrets.SIGNING_KEY }}
 ```
 
