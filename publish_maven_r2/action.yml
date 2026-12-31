@@ -21,6 +21,11 @@ inputs:
     required: false
     default: ''
 
+  artifact-prefix:
+    description: 'Prefix of the artifact ids, before the Gradle module name (e.g. platform-). Used by the Kotlin Multiplatform check of the staging repo. Required when a published module has src/commonMain, unless staging-check is set'
+    required: false
+    default: ''
+
   public-url:
     description: 'Public base URL of the repo, used by dry-run checks and the final verification'
     required: false
@@ -112,6 +117,16 @@ runs:
         INPUT_GRADLE_ARGS: ${{ inputs.gradle-args }}
         TASKS: ${{ steps.prepare.outputs.tasks }}
       run: bash "$GITHUB_ACTION_PATH/scripts/build_staging.sh"
+
+    - name: Check the iOS artifacts of KMP modules
+      if: steps.prepare.outputs.skip != 'true'
+      shell: bash
+      env:
+        MODULES: ${{ inputs.modules }}
+        STAGING_DIR: ${{ inputs.staging-dir }}
+        ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
+        STAGING_CHECK: ${{ inputs.staging-check }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/check_kmp.sh"
 
     - name: Check the staging repo
       if: steps.prepare.outputs.skip != 'true' && inputs.staging-check != ''

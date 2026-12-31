@@ -61,6 +61,7 @@ steps:
 | [`compute_changed_modules`](compute_changed_modules/README.md) | Finds the Gradle modules that changed. |
 | [`get_module_version`](get_module_version/README.md) | Reads the version of a Gradle module. |
 | [`git_sync`](git_sync/README.md) | Pulls the remote branch and rebases. |
+| [`konan_cache`](konan_cache/README.md) | Caches the Kotlin/Native compiler (`~/.konan`), one entry per Kotlin version. |
 | [`publish`](publish/README.md) | Publishes modules to Maven Central (kept for rollback). |
 | [`publish_maven_r2`](publish_maven_r2/README.md) | Publishes signed modules to the Maven repo on Cloudflare R2. |
 | [`trigger_convention_update`](trigger_convention_update/README.md) | Sends a dispatch event to another repo. |
