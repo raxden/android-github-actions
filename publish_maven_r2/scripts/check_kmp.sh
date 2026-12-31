@@ -8,26 +8,16 @@
 # Env:
 #   MODULES          JSON array of the published Gradle module paths
 #   STAGING_DIR      staging Maven repo (default: build/staging-repo)
-#   ARTIFACT_PREFIX  artifact id prefix, for example "platform-". Required with a KMP module,
-#                    unless STAGING_CHECK is set
-#   STAGING_CHECK    the caller's staging-check script. When it is set and ARTIFACT_PREFIX is
-#                    empty, that script does the check and this one does nothing
+#   ARTIFACT_PREFIX  artifact id prefix, for example "platform-". Required with a KMP module
 
 set -euo pipefail
 
 : "${MODULES:?MODULES is required}"
 STAGING_DIR="${STAGING_DIR:-build/staging-repo}"
 ARTIFACT_PREFIX="${ARTIFACT_PREFIX:-}"
-STAGING_CHECK="${STAGING_CHECK:-}"
 group_dir="$STAGING_DIR/com/raxdenstudios"
 # <artifact suffix>:<Kotlin native target>
 ios_targets="iosarm64:ios_arm64 iossimulatorarm64:ios_simulator_arm64"
-
-# Callers from before the artifact-prefix input check their KMP modules themselves.
-if [[ -z "$ARTIFACT_PREFIX" && -n "$STAGING_CHECK" ]]; then
-  echo "artifact-prefix is empty: the KMP check is left to staging-check ($STAGING_CHECK)"
-  exit 0
-fi
 
 modules="$(jq -r 'if type == "array" then .[] else error("not an array") end' <<< "$MODULES")" || {
   echo "::error::MODULES must be a JSON array of Gradle paths"

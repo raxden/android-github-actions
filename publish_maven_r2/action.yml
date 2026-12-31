@@ -16,13 +16,8 @@ inputs:
     required: false
     default: 'build/staging-repo'
 
-  staging-check:
-    description: 'Optional bash script (path relative to the workspace) that checks the staging repo after the build and before anything is checked or uploaded, also with dry-run. It gets STAGING_DIR and MODULES as env vars. A missing file or a non-zero exit fails the action'
-    required: false
-    default: ''
-
   artifact-prefix:
-    description: 'Prefix of the artifact ids, before the Gradle module name (e.g. platform-). Used by the Kotlin Multiplatform check of the staging repo. Required when a published module has src/commonMain, unless staging-check is set'
+    description: 'Prefix of the artifact ids, before the Gradle module name (e.g. platform-). Used by the Kotlin Multiplatform check of the staging repo. Required when a published module has src/commonMain'
     required: false
     default: ''
 
@@ -125,17 +120,7 @@ runs:
         MODULES: ${{ inputs.modules }}
         STAGING_DIR: ${{ inputs.staging-dir }}
         ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
-        STAGING_CHECK: ${{ inputs.staging-check }}
       run: bash "$GITHUB_ACTION_PATH/scripts/check_kmp.sh"
-
-    - name: Check the staging repo
-      if: steps.prepare.outputs.skip != 'true' && inputs.staging-check != ''
-      shell: bash
-      env:
-        STAGING_CHECK: ${{ inputs.staging-check }}
-        STAGING_DIR: ${{ inputs.staging-dir }}
-        MODULES: ${{ inputs.modules }}
-      run: bash "$GITHUB_ACTION_PATH/scripts/check_staging.sh"
 
     - name: Discover versions and check immutability
       id: discover
