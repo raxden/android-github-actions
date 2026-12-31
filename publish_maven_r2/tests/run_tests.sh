@@ -329,44 +329,18 @@ PUBLIC_URL="http://127.0.0.1:1" DRY_RUN=true UPLOAD_JOBS=4 "$scripts/discover_an
 grep -q '::error::Unexpected HTTP 000' "$tmp/out.txt" || fail "http error: $(cat "$tmp/out.txt")"
 ok "parallel immutability check: exact published versions named, unexpected dry-run code fails"
 
-# ---- 16. staging check: wiring of the step, then the script itself
+# ---- 16. KMP check: wiring of the step, then the script itself
 action="$here/../action.yml"
-step="$(awk '/^    - name: /{ on = ($0 == "    - name: Check the staging repo") } on' "$action")"
-grep -qF "if: steps.prepare.outputs.skip != 'true' && inputs.staging-check != ''" <<< "$step" || fail "step must not run with skip=true or an empty input: $step"
-# shellcheck disable=SC2016 # the literal text of action.yml
-grep -qF 'run: bash "$GITHUB_ACTION_PATH/scripts/check_staging.sh"' <<< "$step" || fail "step must run check_staging.sh: $step"
-order="$(sed -n 's/^    - name: //p' "$action" | grep -xE 'Build signed staging repo|Check the staging repo|Discover versions and check immutability|Upload to R2' | tr '\n' '|')"
-[[ "$order" == "Build signed staging repo|Check the staging repo|Discover versions and check immutability|Upload to R2|" ]] || fail "step order: $order"
-# nothing to publish: validate_inputs sets the skip=true that the condition reads
-INPUT_MODULES='[]' INPUT_BOM_MODULE=:bom INPUT_DRY_RUN=true INPUT_BUCKET='' INPUT_ACCOUNT_ID='' INPUT_ACCESS_KEY_ID='' \
-  INPUT_SECRET_ACCESS_KEY='' GITHUB_OUTPUT="$tmp/output" "$scripts/validate_inputs.sh" > /dev/null
-grep -qx 'skip=true' "$tmp/output" || fail "empty modules must set skip=true"
-
-mkdir -p "$tmp/ws/ci scripts"
-cat > "$tmp/ws/ci scripts/pass.sh" << 'CHECK'
-echo "checked $STAGING_DIR $MODULES"
-CHECK
-echo 'exit 3' > "$tmp/ws/ci scripts/fail.sh"
-run_check() { # <script> : from the fake workspace, output in out.txt
-  (cd "$tmp/ws" && STAGING_CHECK="$1" STAGING_DIR=build/staging-repo MODULES='[":a"]' bash "$scripts/check_staging.sh") > "$tmp/out.txt" 2>&1
-}
-run_check 'ci scripts/pass.sh' || fail "passing check: $(cat "$tmp/out.txt")"
-grep -qxF 'checked build/staging-repo [":a"]' "$tmp/out.txt" || fail "check env: $(cat "$tmp/out.txt")"
-run_check 'ci scripts/fail.sh' && fail "failing check should fail"
-grep -q '::error::Staging check failed: ci scripts/fail.sh' "$tmp/out.txt" || fail "failure message: $(cat "$tmp/out.txt")"
-run_check 'ci scripts/missing.sh' && fail "missing script should fail"
-grep -q '::error::staging-check script not found: ci scripts/missing.sh' "$tmp/out.txt" || fail "missing message: $(cat "$tmp/out.txt")"
-run_check 'ci scripts' && fail "a directory should fail"
-run_check '' && fail "empty STAGING_CHECK should fail in the script (the step condition handles the empty input)"
-ok "staging check: runs between build and upload only when set and not skipped; pass, fail and missing script"
-
-# ---- 17. KMP check: wiring of the step, then the script itself
 step="$(awk '/^    - name: /{ on = ($0 == "    - name: Check the iOS artifacts of KMP modules") } on' "$action")"
 grep -qxF "      if: steps.prepare.outputs.skip != 'true'" <<< "$step" || fail "step must run always but with skip=true, dry-run included: $step"
 # shellcheck disable=SC2016 # the literal text of action.yml
 grep -qF 'run: bash "$GITHUB_ACTION_PATH/scripts/check_kmp.sh"' <<< "$step" || fail "step must run check_kmp.sh: $step"
 order="$(sed -n 's/^    - name: //p' "$action" | grep -xE 'Build signed staging repo|Check the iOS artifacts of KMP modules|Discover versions and check immutability|Upload to R2' | tr '\n' '|')"
 [[ "$order" == "Build signed staging repo|Check the iOS artifacts of KMP modules|Discover versions and check immutability|Upload to R2|" ]] || fail "step order: $order"
+# nothing to publish: validate_inputs sets the skip=true that the condition reads
+INPUT_MODULES='[]' INPUT_BOM_MODULE=:bom INPUT_DRY_RUN=true INPUT_BUCKET='' INPUT_ACCOUNT_ID='' INPUT_ACCESS_KEY_ID='' \
+  INPUT_SECRET_ACCESS_KEY='' GITHUB_OUTPUT="$tmp/output" "$scripts/validate_inputs.sh" > /dev/null
+grep -qx 'skip=true' "$tmp/output" || fail "empty modules must set skip=true"
 
 kmp="$tmp/kmp"
 good="$tmp/kmp-good"
@@ -384,55 +358,47 @@ done
 jq -n --argjson v "$variants" '{variants: $v}' > "$root/platform-core-1.2.0.module"
 
 reset_staging() { rm -rf "$kmp/build"; mkdir -p "$kmp/build"; cp -R "$good" "$kmp/build/staging-repo"; }
-run_kmp() { # <prefix> <staging-check> <modules> : from the fake workspace, output in out.txt
-  (cd "$kmp" && ARTIFACT_PREFIX="$1" STAGING_CHECK="$2" MODULES="$3" STAGING_DIR=build/staging-repo bash "$scripts/check_kmp.sh") > "$tmp/out.txt" 2>&1
+run_kmp() { # <prefix> <modules> : from the fake workspace, output in out.txt
+  (cd "$kmp" && ARTIFACT_PREFIX="$1" MODULES="$2" STAGING_DIR=build/staging-repo bash "$scripts/check_kmp.sh") > "$tmp/out.txt" 2>&1
 }
 all='[":platform:core",":platform:ui",":bom"]'
 
 reset_staging
-run_kmp platform- '' "$all" || fail "complete artifacts: $(cat "$tmp/out.txt")"
+run_kmp platform- "$all" || fail "complete artifacts: $(cat "$tmp/out.txt")"
 grep -qx 'KMP modules with complete iOS artifacts: 1' "$tmp/out.txt" || fail "count: $(cat "$tmp/out.txt")"
-run_kmp platform- own.sh "$all" || fail "prefix with staging-check: $(cat "$tmp/out.txt")"
-grep -qx 'KMP modules with complete iOS artifacts: 1' "$tmp/out.txt" || fail "count with staging-check: $(cat "$tmp/out.txt")"
 ok "kmp check: complete artifacts pass"
 
 reset_staging
 rm -r "$kmp/build/staging-repo/$G/platform-core-iosarm64"
-run_kmp platform- '' "$all" && fail "missing iosarm64 should fail"
+run_kmp platform- "$all" && fail "missing iosarm64 should fail"
 for ext in pom module klib; do
   grep -qF "missing platform-core-iosarm64-1.2.0.$ext" "$tmp/out.txt" || fail "iosarm64 $ext: $(cat "$tmp/out.txt")"
 done
-run_kmp platform- own.sh "$all" && fail "a prefix must check even with staging-check"
 ok "kmp check: missing iosarm64 fails"
 
 reset_staging
 rm "$kmp/build/staging-repo/$G/platform-core-iossimulatorarm64/1.2.0/platform-core-iossimulatorarm64-1.2.0.klib"
-run_kmp platform- '' "$all" && fail "missing klib should fail"
+run_kmp platform- "$all" && fail "missing klib should fail"
 grep -qF 'missing platform-core-iossimulatorarm64-1.2.0.klib' "$tmp/out.txt" || fail "klib: $(cat "$tmp/out.txt")"
 ok "kmp check: missing iossimulatorarm64 klib fails"
 
 reset_staging
 jq '.variants |= map(select(.attributes["org.jetbrains.kotlin.native.target"] != "ios_arm64"))' \
   "$good/$G/platform-core/1.2.0/platform-core-1.2.0.module" > "$kmp/build/staging-repo/$G/platform-core/1.2.0/platform-core-1.2.0.module"
-run_kmp platform- '' "$all" && fail "unlisted variant should fail"
+run_kmp platform- "$all" && fail "unlisted variant should fail"
 grep -qF 'does not list the ios_arm64 variant of platform-core-iosarm64' "$tmp/out.txt" || fail "variant: $(cat "$tmp/out.txt")"
 ok "kmp check: variant not listed in the root .module fails"
 
 reset_staging
-run_kmp '' '' "$all" && fail "empty prefix with a KMP module should fail"
+run_kmp '' "$all" && fail "empty prefix with a KMP module should fail"
 grep -qF '::error:::platform:core is a Kotlin Multiplatform module: set the artifact-prefix input' "$tmp/out.txt" || fail "prefix message: $(cat "$tmp/out.txt")"
 grep -q 'complete iOS artifacts' "$tmp/out.txt" && fail "must not report success"
-run_kmp commons- '' "$all" && fail "wrong prefix should fail"
+run_kmp commons- "$all" && fail "wrong prefix should fail"
 ok "kmp check: empty or wrong prefix with a KMP module fails"
 
-run_kmp '' '' '[":platform:ui",":bom"]' || fail "no KMP module, no prefix: $(cat "$tmp/out.txt")"
+run_kmp '' '[":platform:ui",":bom"]' || fail "no KMP module, no prefix: $(cat "$tmp/out.txt")"
 grep -qx 'KMP modules with complete iOS artifacts: 0' "$tmp/out.txt" || fail "zero count: $(cat "$tmp/out.txt")"
-run_kmp platform- '' '[":platform:ui",":bom"]' || fail "no KMP module with prefix: $(cat "$tmp/out.txt")"
+run_kmp platform- '[":platform:ui",":bom"]' || fail "no KMP module with prefix: $(cat "$tmp/out.txt")"
 ok "kmp check: no KMP module passes without a prefix"
-
-rm -rf "$kmp/build"   # even with nothing complete staged, the old caller's script decides
-run_kmp '' .github/scripts/check_kmp_publication.sh "$all" || fail "old caller must not fail: $(cat "$tmp/out.txt")"
-grep -q 'left to staging-check' "$tmp/out.txt" || fail "compat message: $(cat "$tmp/out.txt")"
-ok "kmp check: staging-check without prefix leaves the check to the caller (backward compatible)"
 
 echo "All $pass test groups passed"
